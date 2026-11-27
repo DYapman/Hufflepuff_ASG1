@@ -10,7 +10,7 @@ public class DogBehaviour : MonoBehaviour
     public AudioClip barkSound;
     public AudioClip levelUpSound;
 
-    // Runs when the physical Treat Card touches the dog!
+    // Runs when the physical Treat Card touches the dog
     private void OnTriggerEnter(Collider other)
     {
         if (other.CompareTag("Treat") && ARPetManager.Instance != null)

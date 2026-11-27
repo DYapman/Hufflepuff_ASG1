@@ -73,13 +73,13 @@ public class ARPetManager : MonoBehaviour
 
         if (img.trackingState != TrackingState.Tracking) return;
 
-        // 1. DOG HOUSE BROCHURE -> Spawns the dog upright once, then lets it follow you!
+        // BROCHURE -> Spawns the dog upright once, then lets it follow you
         if (img.referenceImage.name == "Brochure_Card" && !hasSpawnedDog)
         {
             SpawnDogAt(img.transform.position);
         }
 
-        // 2. OPTIONAL TREAT CARD -> Spawns a 3D treat
+        // TODO: OPTIONAL TREAT CARD -> Spawns a 3D treat
         if (img.referenceImage.name == "Treat_Card" && treatPrefab != null)
         {
             if (activeTreat == null)
@@ -112,7 +112,7 @@ public class ARPetManager : MonoBehaviour
 
     private void Update()
     {
-        // UNITY EDITOR TEST SHORTCUT: Press SPACE to spawn dog without a camera, press W to simulate walking!
+        // SHORTCUT: Press SPACE to spawn dog without a camera, press W to simulate walking!
         if (Keyboard.current != null && FirebaseManager.Instance != null && FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
             if (!hasSpawnedDog && Keyboard.current.spaceKey.wasPressedThisFrame && Camera.main != null)
