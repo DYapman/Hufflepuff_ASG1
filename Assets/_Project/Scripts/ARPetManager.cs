@@ -10,7 +10,7 @@ public class ARPetManager : MonoBehaviour
     public static ARPetManager Instance;
 
     [Header("Pup Info")]
-    public string dogName = "hufflepuff";
+    public string dogName = "Hufflepuff";
 
     [Header("AR Manager (Drag XR Origin Here)")]
     public ARTrackedImageManager trackedImageManager;

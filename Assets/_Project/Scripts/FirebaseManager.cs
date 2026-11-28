@@ -11,7 +11,7 @@ public class FirebaseManager : MonoBehaviour
     public static FirebaseManager Instance;
 
     [Header("Dog Database Key (matches Firebase)")]
-    public string dogDbKey = "Hufflepuff";
+    public string dogDbKey = "hufflepuff";
 
     [Header("StartPanel UI")]
     public TMP_InputField emailInput;
