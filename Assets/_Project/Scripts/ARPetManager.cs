@@ -9,21 +9,26 @@ public class ARPetManager : MonoBehaviour
 {
     public static ARPetManager Instance;
 
+    [Header("Pup Info")]
+    public string dogName = "hufflepuff";
+
     [Header("AR Manager (Drag XR Origin Here)")]
     public ARTrackedImageManager trackedImageManager;
 
     [Header("3D Prefabs")]
     public GameObject dogPrefab;
-    public GameObject treatPrefab; // Optional (leave empty if only using 1 card)
+    public GameObject treatPrefab;
 
-    [Header("HUD UI Elements")]
-    public TextMeshProUGUI instructionText;
-    public TextMeshProUGUI levelText;
-    public TextMeshProUGUI feedbackText;
+    [Header("HUDPanel UI")]
+    public TextMeshProUGUI levelText;          // e.g. "Level 1"
+    public TextMeshProUGUI xpText;             // e.g. "15 / 30 XP"
     public Slider xpSlider;
-    public GameObject careButtonsGroup; // Holds Feed & Bathe buttons
+    public TextMeshProUGUI instructionText;
+    public GameObject feedbackPill;            // The coral pill object
+    public TextMeshProUGUI feedbackText;       // Text inside the coral pill
+    public GameObject careButtonsGroup;        // The bottom cream Care card
 
-    [Header("Clear End Screen UI")]
+    [Header("GraduationPanel UI")]
     public GameObject graduationPanel;
     public TMP_InputField pledgeInput;
 
@@ -31,11 +36,16 @@ public class ARPetManager : MonoBehaviour
     private GameObject activeTreat;
 
     private bool hasSpawnedDog = false;
+    private bool hasSpottedTreat = false;
+    private bool isTreatVisible = false;
+    private float treatEatCooldown = 0f;
+
     private int dogLevel = 1;
     private int currentXP = 0;
     private int xpPerLevel = 30;
     private bool isBathing = false;
     private float walkTimer = 0f;
+    private float feedbackHideTimer = 0f;
 
     private void Awake()
     {
@@ -61,32 +71,65 @@ public class ARPetManager : MonoBehaviour
 
     private void OnImagesChanged(ARTrackablesChangedEventArgs<ARTrackedImage> args)
     {
+        if (FirebaseManager.Instance != null && !FirebaseManager.Instance.hudPanel.activeInHierarchy)
+            return;
+
         foreach (var img in args.added) HandleImage(img);
         foreach (var img in args.updated) HandleImage(img);
+        foreach (var kvp in args.removed)
+        {
+            if (kvp.Value != null && kvp.Value.referenceImage.name == "Treat_Card")
+                HideTreat();
+        }
     }
 
     private void HandleImage(ARTrackedImage img)
     {
-        // Only scan once player has passed the Start/Login screen
-        if (FirebaseManager.Instance != null && !FirebaseManager.Instance.hudPanel.activeInHierarchy)
-            return;
-
-        if (img.trackingState != TrackingState.Tracking) return;
-
-        // BROCHURE -> Spawns the dog upright once, then lets it follow you
-        if (img.referenceImage.name == "Brochure_Card" && !hasSpawnedDog)
+        // 1. DOG HOUSE BROCHURE -> Spawns Hufflepuff upright once, then lets him follow you
+        if (img.referenceImage.name == "Brochure_Card" && img.trackingState == TrackingState.Tracking && !hasSpawnedDog)
         {
             SpawnDogAt(img.transform.position);
         }
 
-        // TODO: OPTIONAL TREAT CARD -> Spawns a 3D treat
+        // 2. TREAT CARD -> Awareness (+5) & Proximity Interaction (+5)
         if (img.referenceImage.name == "Treat_Card" && treatPrefab != null)
         {
-            if (activeTreat == null)
-                activeTreat = Instantiate(treatPrefab, img.transform.position, img.transform.rotation);
+            if (img.trackingState == TrackingState.Tracking)
+            {
+                if (activeTreat == null)
+                    activeTreat = Instantiate(treatPrefab, img.transform.position, img.transform.rotation);
+                else
+                {
+                    activeTreat.SetActive(true);
+                    activeTreat.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
+                }
+
+                isTreatVisible = true;
+                HandleTreatAwareness();
+            }
             else
-                activeTreat.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
+            {
+                HideTreat();
+            }
         }
+    }
+
+    private void HideTreat()
+    {
+        isTreatVisible = false;
+        hasSpottedTreat = false;
+        if (activeTreat != null) activeTreat.SetActive(false);
+    }
+
+    // Object Awareness (+5 ITD): Dog notices the Treat Card the moment it enters view!
+    private void HandleTreatAwareness()
+    {
+        if (!hasSpawnedDog || activeDog == null || hasSpottedTreat) return;
+
+        hasSpottedTreat = true;
+        LookDogAt(activeTreat.transform.position);
+        PlaySFX(activeDog.barkSound);
+        ShowFeedback($"{dogName} spotted a treat! Bring it closer!");
     }
 
     private void SpawnDogAt(Vector3 spawnPos)
@@ -96,13 +139,11 @@ public class ARPetManager : MonoBehaviour
         activeDog = spawned.GetComponent<DogBehaviour>();
 
         if (Camera.main != null)
-        {
-            Vector3 lookAtCam = new Vector3(Camera.main.transform.position.x, spawned.transform.position.y, Camera.main.transform.position.z);
-            spawned.transform.LookAt(lookAtCam);
-        }
+            LookDogAt(Camera.main.transform.position);
 
-        careButtonsGroup.SetActive(true);
-        instructionText.text = "Kopi is out! Walk around, Feed, or Bathe to reach Level 3!";
+        if (careButtonsGroup != null) careButtonsGroup.SetActive(true);
+        if (instructionText != null)
+            instructionText.text = $"{dogName} is here! Walk around, feed, or bathe your pup to reach Level 3.";
 
         if (FirebaseManager.Instance != null)
             FirebaseManager.Instance.AddGlobalSelection();
@@ -112,7 +153,18 @@ public class ARPetManager : MonoBehaviour
 
     private void Update()
     {
-        // SHORTCUT: Press SPACE to spawn dog without a camera, press W to simulate walking!
+        // Auto-hide coral feedback pill after 3 seconds
+        if (feedbackHideTimer > 0f)
+        {
+            feedbackHideTimer -= Time.deltaTime;
+            if (feedbackHideTimer <= 0f && feedbackPill != null)
+                feedbackPill.SetActive(false);
+        }
+
+        if (treatEatCooldown > 0f)
+            treatEatCooldown -= Time.deltaTime;
+
+        // UNITY EDITOR TEST SHORTCUTS (Space = Spawn, W = Walk, T = Treat Card)
         if (Keyboard.current != null && FirebaseManager.Instance != null && FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
             if (!hasSpawnedDog && Keyboard.current.spaceKey.wasPressedThisFrame && Camera.main != null)
@@ -120,13 +172,37 @@ public class ARPetManager : MonoBehaviour
                 Vector3 inFront = Camera.main.transform.position + Camera.main.transform.forward * 2.0f + Vector3.down * 0.5f;
                 SpawnDogAt(inFront);
             }
-            if (hasSpawnedDog && Keyboard.current.wKey.wasPressedThisFrame)
+            else if (hasSpawnedDog)
             {
-                AddXP(10, "Walked Kopi! +XP");
+                if (Keyboard.current.wKey.wasPressedThisFrame)
+                    AddXP(10, "Great walk!");
+
+                if (Keyboard.current.tKey.wasPressedThisFrame)
+                {
+                    if (!hasSpottedTreat)
+                    {
+                        hasSpottedTreat = true;
+                        PlaySFX(activeDog.barkSound);
+                        ShowFeedback($"{dogName} spotted a treat! Bring it closer!");
+                    }
+                    else
+                    {
+                        OnTreatCardTouchedDog(activeDog.transform.position + activeDog.transform.forward * 0.2f);
+                        hasSpottedTreat = false;
+                    }
+                }
             }
         }
 
         if (!hasSpawnedDog || activeDog == null) return;
+
+        // Object-to-Object Proximity Check (+5 ITD) — backup in case colliders don't overlap
+        if (isTreatVisible && activeTreat != null && treatEatCooldown <= 0f)
+        {
+            float treatDist = Vector3.Distance(activeDog.transform.position, activeTreat.transform.position);
+            if (treatDist < 0.35f)
+                OnTreatCardTouchedDog(activeTreat.transform.position);
+        }
 
         HandleDogWalking();
         HandleDogBathing();
@@ -150,7 +226,7 @@ public class ARPetManager : MonoBehaviour
             if (walkTimer >= 2.0f)
             {
                 walkTimer = 0f;
-                AddXP(5, "Great walk! +XP");
+                AddXP(5, "Great walk!");
             }
         }
         else
@@ -163,48 +239,56 @@ public class ARPetManager : MonoBehaviour
     {
         if (!isBathing || Pointer.current == null) return;
 
-        // Drag finger (or mouse in Editor) across the screen to scrub bubbles off!
         if (Pointer.current.press.isPressed && Pointer.current.delta.ReadValue().magnitude > 8f)
         {
             isBathing = false;
             if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Stop();
             if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
             PlaySFX(activeDog.barkSound);
-            AddXP(15, "Squeaky clean! +XP");
+            AddXP(15, "Squeaky clean!");
         }
     }
 
+    // Hook to Feed button
     public void FeedDog()
     {
         if (activeDog == null) return;
         if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
-        AddXP(15, "Yummy meal! +XP");
+        AddXP(15, "Yum!");
     }
 
+    // Triggered by Treat Card proximity or DogBehaviour.OnTriggerEnter
     public void OnTreatCardTouchedDog(Vector3 treatPos)
     {
-        if (activeDog == null) return;
-        Vector3 lookTarget = new Vector3(treatPos.x, activeDog.transform.position.y, treatPos.z);
-        activeDog.transform.LookAt(lookTarget);
-        FeedDog();
-        ShowFeedback("Treat Card Detected! Bonus Snack!");
+        if (activeDog == null || treatEatCooldown > 0f) return;
+
+        treatEatCooldown = 4.0f;
+        LookDogAt(treatPos);
+        if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
+        if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
+        PlaySFX(activeDog.barkSound);
+        AddXP(15, "Treat card snack!");
     }
 
+    // Hook to Bathe button
     public void StartBath()
     {
         if (activeDog == null) return;
         isBathing = true;
         if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Play();
-        ShowFeedback("Swipe your finger on screen to scrub Kopi!");
+        ShowFeedback($"Swipe across screen to scrub {dogName}!");
     }
 
-    private void AddXP(int baseAmount, string message)
+    private void AddXP(int baseAmount, string actionLabel)
     {
         int multiplier = (FirebaseManager.Instance != null && FirebaseManager.Instance.isDoubleXPActive) ? 2 : 1;
-        currentXP += baseAmount * multiplier;
-        ShowFeedback(multiplier == 2 ? $"{message} (2X BOOST!)" : message);
+        int gained = baseAmount * multiplier;
+        currentXP += gained;
+
+        string boostTag = multiplier == 2 ? " (2X)" : "";
+        ShowFeedback($"{actionLabel} +{gained} XP{boostTag}");
 
         if (currentXP >= xpPerLevel)
         {
@@ -217,12 +301,20 @@ public class ARPetManager : MonoBehaviour
 
             if (dogLevel >= 3)
             {
-                graduationPanel.SetActive(true);
-                careButtonsGroup.SetActive(false);
-                instructionText.text = "Congratulations! Kopi reached Level 3!";
+                if (graduationPanel != null) graduationPanel.SetActive(true);
+                if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
+                if (instructionText != null)
+                    instructionText.text = $"Graduated! {dogName} reached Level 3!";
             }
         }
         UpdateHUD();
+    }
+
+    private void LookDogAt(Vector3 targetPos)
+    {
+        if (activeDog == null) return;
+        Vector3 flatTarget = new Vector3(targetPos.x, activeDog.transform.position.y, targetPos.z);
+        activeDog.transform.LookAt(flatTarget);
     }
 
     private void PlaySFX(AudioClip clip)
@@ -233,21 +325,29 @@ public class ARPetManager : MonoBehaviour
 
     public void ShowFeedback(string msg)
     {
+        if (feedbackPill != null) feedbackPill.SetActive(true);
         if (feedbackText != null) feedbackText.text = msg;
+        feedbackHideTimer = 3.0f;
     }
 
     private void UpdateHUD()
     {
-        if (levelText != null) levelText.text = $"Kopi — Level {dogLevel} / 3";
+        if (levelText != null) levelText.text = $"Level {dogLevel}";
+        if (xpText != null) xpText.text = $"{currentXP} / {xpPerLevel} XP";
         if (xpSlider != null) xpSlider.value = (float)currentXP / xpPerLevel;
     }
 
+    // Hook to Play again / Submit pledge button on GraduationPanel
     public void SubmitPledgeAndRestart()
     {
         if (pledgeInput != null && FirebaseManager.Instance != null)
+        {
             FirebaseManager.Instance.SavePledge(pledgeInput.text);
+            pledgeInput.text = "";
+        }
 
         if (activeDog != null) Destroy(activeDog.gameObject);
+        HideTreat();
         ResetExperienceUI();
 
         if (FirebaseManager.Instance != null)
@@ -260,13 +360,18 @@ public class ARPetManager : MonoBehaviour
     private void ResetExperienceUI()
     {
         hasSpawnedDog = false;
+        hasSpottedTreat = false;
+        isTreatVisible = false;
         dogLevel = 1;
         currentXP = 0;
         isBathing = false;
-        careButtonsGroup.SetActive(false);
-        graduationPanel.SetActive(false);
-        instructionText.text = "Put the Dog House Brochure on the floor and scan it!";
-        feedbackText.text = "";
+
+        if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
+        if (graduationPanel != null) graduationPanel.SetActive(false);
+        if (feedbackPill != null) feedbackPill.SetActive(false);
+        if (instructionText != null)
+            instructionText.text = $"Place the Dog House Brochure on the floor and scan it to meet {dogName}!";
+
         UpdateHUD();
     }
 }
