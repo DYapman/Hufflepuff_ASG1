@@ -121,10 +121,10 @@ public class ARPetManager : MonoBehaviour
         if (activeTreat != null) activeTreat.SetActive(false);
     }
 
-    // Object Awareness (+5 ITD): Dog notices the Treat Card the moment it enters view!
+    // Object Awareness (+5 ITD): Dog notices the Treat Card the moment it enters view
     private void HandleTreatAwareness()
     {
-        if (!hasSpawnedDog || activeDog == null || hasSpottedTreat) return;
+        if (!hasSpawnedDog || activeDog == null || hasSpottedTreat || dogLevel >= 3) return;
 
         hasSpottedTreat = true;
         LookDogAt(activeTreat.transform.position);
@@ -172,7 +172,7 @@ public class ARPetManager : MonoBehaviour
                 Vector3 inFront = Camera.main.transform.position + Camera.main.transform.forward * 2.0f + Vector3.down * 0.5f;
                 SpawnDogAt(inFront);
             }
-            else if (hasSpawnedDog)
+            else if (hasSpawnedDog && dogLevel < 3)
             {
                 if (Keyboard.current.wKey.wasPressedThisFrame)
                     AddXP(10, "Great walk!");
@@ -194,7 +194,7 @@ public class ARPetManager : MonoBehaviour
             }
         }
 
-        if (!hasSpawnedDog || activeDog == null) return;
+        if (!hasSpawnedDog || activeDog == null || dogLevel >= 3) return;
 
         // Object-to-Object Proximity Check (+5 ITD) — backup in case colliders don't overlap
         if (isTreatVisible && activeTreat != null && treatEatCooldown <= 0f)
@@ -211,6 +211,13 @@ public class ARPetManager : MonoBehaviour
     private void HandleDogWalking()
     {
         if (Camera.main == null) return;
+
+        // Keep Hufflepuff standing still during his shower animation
+        if (isBathing)
+        {
+            if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
+            return;
+        }
 
         Transform cam = Camera.main.transform;
         Vector3 flatCamPos = new Vector3(cam.position.x, activeDog.transform.position.y, cam.position.z);
@@ -241,18 +248,28 @@ public class ARPetManager : MonoBehaviour
 
         if (Pointer.current.press.isPressed && Pointer.current.delta.ReadValue().magnitude > 8f)
         {
-            isBathing = false;
-            if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Stop();
+            StopBathingState();
             if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
             PlaySFX(activeDog.barkSound);
             AddXP(15, "Squeaky clean!");
         }
     }
 
+    private void StopBathingState()
+    {
+        isBathing = false;
+        if (activeDog != null)
+        {
+            if (activeDog.animator != null) activeDog.animator.SetBool("isBathing", false);
+            if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Stop();
+        }
+    }
+
     // Hook to Feed button
     public void FeedDog()
     {
-        if (activeDog == null) return;
+        if (activeDog == null || dogLevel >= 3) return;
+        StopBathingState();
         if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
@@ -262,9 +279,10 @@ public class ARPetManager : MonoBehaviour
     // Triggered by Treat Card proximity or DogBehaviour.OnTriggerEnter
     public void OnTreatCardTouchedDog(Vector3 treatPos)
     {
-        if (activeDog == null || treatEatCooldown > 0f) return;
+        if (activeDog == null || treatEatCooldown > 0f || dogLevel >= 3) return;
 
         treatEatCooldown = 4.0f;
+        StopBathingState();
         LookDogAt(treatPos);
         if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
@@ -275,8 +293,13 @@ public class ARPetManager : MonoBehaviour
     // Hook to Bathe button
     public void StartBath()
     {
-        if (activeDog == null) return;
+        if (activeDog == null || dogLevel >= 3) return;
         isBathing = true;
+        if (activeDog.animator != null)
+        {
+            activeDog.animator.SetBool("isWalking", false);
+            activeDog.animator.SetBool("isBathing", true);
+        }
         if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Play();
         ShowFeedback($"Swipe across screen to scrub {dogName}!");
     }
@@ -301,6 +324,10 @@ public class ARPetManager : MonoBehaviour
 
             if (dogLevel >= 3)
             {
+                StopBathingState();
+                if (activeDog != null && activeDog.animator != null)
+                    activeDog.animator.SetBool("isWalking", false);
+
                 if (graduationPanel != null) graduationPanel.SetActive(true);
                 if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
                 if (instructionText != null)
