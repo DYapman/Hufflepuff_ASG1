@@ -16,4 +16,24 @@ MonoBehaviour:
   m_GuidHigh: 5161274265622269319
   m_DataStore:
     m_Storage: []
-  m_Images: []
+  m_Images:
+  - m_SerializedGuid:
+      m_GuidLow: 5427112662768692420
+      m_GuidHigh: 3073864483200221824
+    m_SerializedTextureGuid:
+      m_GuidLow: 3829454616468227637
+      m_GuidHigh: 7480271497064754520
+    m_Size: {x: 0.15, y: 0.21216409}
+    m_SpecifySize: 1
+    m_Name: Brochure_Card
+    m_Texture: {fileID: 0}
+  - m_SerializedGuid:
+      m_GuidLow: 5522346947940968838
+      m_GuidHigh: 17747326926932323263
+    m_SerializedTextureGuid:
+      m_GuidLow: 17718404940894942178
+      m_GuidHigh: 6768661312721905483
+    m_Size: {x: 0.1, y: 0.14144272}
+    m_SpecifySize: 1
+    m_Name: Treat_Card
+    m_Texture: {fileID: 0}
