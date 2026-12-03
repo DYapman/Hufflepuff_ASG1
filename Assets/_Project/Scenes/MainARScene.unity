@@ -15897,7 +15897,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5d79fd197928c04aab4f2190646ed66, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::DogBehaviour
-  animator: {fileID: 0}
+  animator: {fileID: 1818762297}
   heartParticles: {fileID: 97071450}
   bubbleParticles: {fileID: 553423951}
   audioSource: {fileID: 1818762299}
