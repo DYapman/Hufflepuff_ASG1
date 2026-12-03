@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.InputSystem;
@@ -17,7 +19,7 @@ public class ARPetManager : MonoBehaviour
 
     [Header("3D Prefabs")]
     public GameObject dogPrefab;
-    public GameObject treatPrefab;
+    public GameObject toyPrefab;
 
     [Header("HUDPanel UI")]
     public TextMeshProUGUI levelText;          // e.g. "Level 1"
@@ -28,17 +30,24 @@ public class ARPetManager : MonoBehaviour
     public TextMeshProUGUI feedbackText;       // Text inside the coral pill
     public GameObject careButtonsGroup;        // The bottom cream Care card
 
+    [Header("Bath Swipe Bubbles UI")]
+    public RectTransform bubbleArea;           // Empty box in middle of HUDPanel
+    public GameObject bubbleUIPrefab;          // UI Image prefab with your bubble sprite
+    public int bubblesToPop = 6;               // How many bubbles to swipe off
+    public AudioClip bubblePopSound;           // Optional pop sound
+
     [Header("GraduationPanel UI")]
     public GameObject graduationPanel;
     public TMP_InputField pledgeInput;
 
     private DogBehaviour activeDog;
-    private GameObject activeTreat;
+    private GameObject activeToy;
 
     private bool hasSpawnedDog = false;
-    private bool hasSpottedTreat = false;
-    private bool isTreatVisible = false;
-    private float treatEatCooldown = 0f;
+    private bool hasSpottedToy = false;
+    private bool isToyVisible = false;
+    private bool isPlayingWithToy = false;
+    private float toyPlayCooldown = 0f;
 
     private int dogLevel = 1;
     private int currentXP = 0;
@@ -46,6 +55,16 @@ public class ARPetManager : MonoBehaviour
     private bool isBathing = false;
     private float walkTimer = 0f;
     private float feedbackHideTimer = 0f;
+
+    private class ActiveBubble
+    {
+        public RectTransform rect;
+        public Vector2 basePos;
+        public float phase;
+    }
+
+    private readonly List<ActiveBubble> activeBubbles = new List<ActiveBubble>();
+    private Canvas parentCanvas;
 
     private void Awake()
     {
@@ -66,6 +85,9 @@ public class ARPetManager : MonoBehaviour
 
     private void Start()
     {
+        if (bubbleArea != null)
+            parentCanvas = bubbleArea.GetComponentInParent<Canvas>();
+
         ResetExperienceUI();
     }
 
@@ -78,58 +100,63 @@ public class ARPetManager : MonoBehaviour
         foreach (var img in args.updated) HandleImage(img);
         foreach (var kvp in args.removed)
         {
-            if (kvp.Value != null && kvp.Value.referenceImage.name == "Treat_Card")
-                HideTreat();
+            if (kvp.Value != null && IsToyCardName(kvp.Value.referenceImage.name))
+                HideToy();
         }
+    }
+
+    private bool IsToyCardName(string imageName)
+    {
+        return imageName == "Toy_Card" || imageName == "Treat_Card";
     }
 
     private void HandleImage(ARTrackedImage img)
     {
-        // 1. DOG HOUSE BROCHURE -> Spawns Hufflepuff upright once, then lets him follow you
+        // 1. DOG HOUSE BROCHURE -> Spawns Hufflepuff upright once
         if (img.referenceImage.name == "Brochure_Card" && img.trackingState == TrackingState.Tracking && !hasSpawnedDog)
         {
             SpawnDogAt(img.transform.position);
         }
 
-        // 2. TREAT CARD -> Awareness (+5) & Proximity Interaction (+5)
-        if (img.referenceImage.name == "Treat_Card" && treatPrefab != null)
+        // 2. TOY CARD -> Awareness (+5) & Play Interaction (+5)
+        if (IsToyCardName(img.referenceImage.name) && toyPrefab != null)
         {
             if (img.trackingState == TrackingState.Tracking)
             {
-                if (activeTreat == null)
-                    activeTreat = Instantiate(treatPrefab, img.transform.position, img.transform.rotation);
+                if (activeToy == null)
+                    activeToy = Instantiate(toyPrefab, img.transform.position, img.transform.rotation);
                 else
                 {
-                    activeTreat.SetActive(true);
-                    activeTreat.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
+                    activeToy.SetActive(true);
+                    activeToy.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
                 }
 
-                isTreatVisible = true;
-                HandleTreatAwareness();
+                isToyVisible = true;
+                HandleToyAwareness();
             }
             else
             {
-                HideTreat();
+                HideToy();
             }
         }
     }
 
-    private void HideTreat()
+    private void HideToy()
     {
-        isTreatVisible = false;
-        hasSpottedTreat = false;
-        if (activeTreat != null) activeTreat.SetActive(false);
+        isToyVisible = false;
+        hasSpottedToy = false;
+        if (activeToy != null) activeToy.SetActive(false);
     }
 
-    // Object Awareness (+5 ITD): Dog notices the Treat Card the moment it enters view
-    private void HandleTreatAwareness()
+    // Object Awareness (+5 ITD): Dog notices the Toy Card the moment it enters view
+    private void HandleToyAwareness()
     {
-        if (!hasSpawnedDog || activeDog == null || hasSpottedTreat || dogLevel >= 3) return;
+        if (!hasSpawnedDog || activeDog == null || hasSpottedToy || dogLevel >= 3) return;
 
-        hasSpottedTreat = true;
-        LookDogAt(activeTreat.transform.position);
+        hasSpottedToy = true;
+        LookDogAt(activeToy.transform.position);
         PlaySFX(activeDog.barkSound);
-        ShowFeedback($"{dogName} spotted a treat! Bring it closer!");
+        ShowFeedback($"{dogName} spotted a toy! Bring it closer to play!");
     }
 
     private void SpawnDogAt(Vector3 spawnPos)
@@ -143,7 +170,7 @@ public class ARPetManager : MonoBehaviour
 
         if (careButtonsGroup != null) careButtonsGroup.SetActive(true);
         if (instructionText != null)
-            instructionText.text = $"{dogName} is here! Walk around, feed, or bathe your pup to reach Level 3.";
+            instructionText.text = $"{dogName} is here! Walk, play with a toy, feed, or bathe to reach Level 3.";
 
         if (FirebaseManager.Instance != null)
             FirebaseManager.Instance.AddGlobalSelection();
@@ -153,18 +180,18 @@ public class ARPetManager : MonoBehaviour
 
     private void Update()
     {
-        // Auto-hide coral feedback pill after 3 seconds
-        if (feedbackHideTimer > 0f)
+        // Auto-hide coral feedback pill after 3 seconds (stays visible while bathing so you see bubble count)
+        if (feedbackHideTimer > 0f && !isBathing)
         {
             feedbackHideTimer -= Time.deltaTime;
             if (feedbackHideTimer <= 0f && feedbackPill != null)
                 feedbackPill.SetActive(false);
         }
 
-        if (treatEatCooldown > 0f)
-            treatEatCooldown -= Time.deltaTime;
+        if (toyPlayCooldown > 0f)
+            toyPlayCooldown -= Time.deltaTime;
 
-        // UNITY EDITOR TEST SHORTCUTS (Space = Spawn, W = Walk, T = Treat Card)
+        // UNITY EDITOR TEST SHORTCUTS (Space = Spawn, W = Walk, T = Toy Card)
         if (Keyboard.current != null && FirebaseManager.Instance != null && FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
             if (!hasSpawnedDog && Keyboard.current.spaceKey.wasPressedThisFrame && Camera.main != null)
@@ -179,16 +206,16 @@ public class ARPetManager : MonoBehaviour
 
                 if (Keyboard.current.tKey.wasPressedThisFrame)
                 {
-                    if (!hasSpottedTreat)
+                    if (!hasSpottedToy)
                     {
-                        hasSpottedTreat = true;
+                        hasSpottedToy = true;
                         PlaySFX(activeDog.barkSound);
-                        ShowFeedback($"{dogName} spotted a treat! Bring it closer!");
+                        ShowFeedback($"{dogName} spotted a toy! Bring it closer to play!");
                     }
                     else
                     {
-                        OnTreatCardTouchedDog(activeDog.transform.position + activeDog.transform.forward * 0.2f);
-                        hasSpottedTreat = false;
+                        OnToyCardTouchedDog(activeDog.transform.position + activeDog.transform.forward * 0.25f);
+                        hasSpottedToy = false;
                     }
                 }
             }
@@ -196,12 +223,12 @@ public class ARPetManager : MonoBehaviour
 
         if (!hasSpawnedDog || activeDog == null || dogLevel >= 3) return;
 
-        // Object-to-Object Proximity Check (+5 ITD) — backup in case colliders don't overlap
-        if (isTreatVisible && activeTreat != null && treatEatCooldown <= 0f)
+        // Object-to-Object Proximity Check (+5 ITD)
+        if (isToyVisible && activeToy != null && toyPlayCooldown <= 0f)
         {
-            float treatDist = Vector3.Distance(activeDog.transform.position, activeTreat.transform.position);
-            if (treatDist < 0.35f)
-                OnTreatCardTouchedDog(activeTreat.transform.position);
+            float toyDist = Vector3.Distance(activeDog.transform.position, activeToy.transform.position);
+            if (toyDist < 0.40f)
+                OnToyCardTouchedDog(activeToy.transform.position);
         }
 
         HandleDogWalking();
@@ -212,8 +239,8 @@ public class ARPetManager : MonoBehaviour
     {
         if (Camera.main == null) return;
 
-        // Keep Hufflepuff standing still during his shower animation
-        if (isBathing)
+        // Stand still while bathing or doing a playful toy hop
+        if (isBathing || isPlayingWithToy)
         {
             if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
             return;
@@ -242,22 +269,132 @@ public class ARPetManager : MonoBehaviour
         }
     }
 
+    // Interactive Bubble Swipe Bath System
     private void HandleDogBathing()
     {
-        if (!isBathing || Pointer.current == null) return;
+        if (!isBathing) return;
 
-        if (Pointer.current.press.isPressed && Pointer.current.delta.ReadValue().magnitude > 8f)
+        // Gently float the UI bubble sprites so they feel alive
+        for (int i = 0; i < activeBubbles.Count; i++)
         {
-            StopBathingState();
-            if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
-            PlaySFX(activeDog.barkSound);
-            AddXP(15, "Squeaky clean!");
+            ActiveBubble b = activeBubbles[i];
+            if (b.rect == null) continue;
+            float bobY = Mathf.Sin(Time.time * 3.0f + b.phase) * 12f;
+            float bobX = Mathf.Cos(Time.time * 2.0f + b.phase) * 6f;
+            b.rect.anchoredPosition = b.basePos + new Vector2(bobX, bobY);
         }
+
+        // Read finger touch (phone) OR mouse drag (Unity Editor)
+        bool isPressing = false;
+        Vector2 screenPos = Vector2.zero;
+        float moveDelta = 0f;
+
+        if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
+        {
+            isPressing = true;
+            screenPos = Touchscreen.current.primaryTouch.position.ReadValue();
+            moveDelta = Touchscreen.current.primaryTouch.delta.ReadValue().magnitude;
+        }
+        else if (Pointer.current != null && Pointer.current.press.isPressed)
+        {
+            isPressing = true;
+            screenPos = Pointer.current.position.ReadValue();
+            moveDelta = Pointer.current.delta.ReadValue().magnitude;
+        }
+
+        if (!isPressing) return;
+
+        // If UI bubbles are set up, pop any bubble the player swipes over
+        if (activeBubbles.Count > 0)
+        {
+            if (moveDelta < 1.0f) return; // Require a real swipe motion
+
+            Camera uiCam = (parentCanvas != null && parentCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                ? parentCanvas.worldCamera
+                : null;
+
+            for (int i = activeBubbles.Count - 1; i >= 0; i--)
+            {
+                RectTransform bubbleRect = activeBubbles[i].rect;
+                if (bubbleRect != null && RectTransformUtility.RectangleContainsScreenPoint(bubbleRect, screenPos, uiCam))
+                {
+                    Destroy(bubbleRect.gameObject);
+                    activeBubbles.RemoveAt(i);
+                    PlaySFX(bubblePopSound != null ? bubblePopSound : activeDog.barkSound);
+
+                    if (activeBubbles.Count > 0)
+                        ShowFeedback($"Pop! {activeBubbles.Count} bubbles left!");
+                    else
+                        FinishBath();
+                }
+            }
+        }
+        else if (moveDelta > 8f)
+        {
+            // Fallback if Bubble Area / Bubble Prefab hasn't been assigned yet
+            FinishBath();
+        }
+    }
+
+    private void SpawnBathBubbles()
+    {
+        ClearBathBubbles();
+
+        if (bubbleArea == null || bubbleUIPrefab == null) return;
+
+        bubbleArea.gameObject.SetActive(true);
+        if (parentCanvas == null) parentCanvas = bubbleArea.GetComponentInParent<Canvas>();
+
+        float halfW = bubbleArea.rect.width > 80f ? bubbleArea.rect.width * 0.38f : 220f;
+        float halfH = bubbleArea.rect.height > 80f ? bubbleArea.rect.height * 0.38f : 240f;
+
+        for (int i = 0; i < bubblesToPop; i++)
+        {
+            GameObject bObj = Instantiate(bubbleUIPrefab, bubbleArea);
+            RectTransform rt = bObj.GetComponent<RectTransform>();
+            if (rt == null) continue;
+
+            // Scatter bubbles nicely around the middle of the screen
+            Vector2 pos = new Vector2(Random.Range(-halfW, halfW), Random.Range(-halfH, halfH));
+            rt.anchoredPosition = pos;
+
+            float randScale = Random.Range(0.75f, 1.25f);
+            rt.localScale = new Vector3(randScale, randScale, 1f);
+
+            activeBubbles.Add(new ActiveBubble
+            {
+                rect = rt,
+                basePos = pos,
+                phase = Random.Range(0f, Mathf.PI * 2f)
+            });
+        }
+    }
+
+    private void ClearBathBubbles()
+    {
+        for (int i = 0; i < activeBubbles.Count; i++)
+        {
+            if (activeBubbles[i].rect != null)
+                Destroy(activeBubbles[i].rect.gameObject);
+        }
+        activeBubbles.Clear();
+
+        if (bubbleArea != null)
+            bubbleArea.gameObject.SetActive(false);
+    }
+
+    private void FinishBath()
+    {
+        StopBathingState();
+        if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
+        PlaySFX(activeDog.barkSound);
+        AddXP(15, "Squeaky clean!");
     }
 
     private void StopBathingState()
     {
         isBathing = false;
+        ClearBathBubbles();
         if (activeDog != null)
         {
             if (activeDog.animator != null) activeDog.animator.SetBool("isBathing", false);
@@ -276,18 +413,46 @@ public class ARPetManager : MonoBehaviour
         AddXP(15, "Yum!");
     }
 
-    // Triggered by Treat Card proximity or DogBehaviour.OnTriggerEnter
-    public void OnTreatCardTouchedDog(Vector3 treatPos)
+    // Triggered by Toy Card proximity or DogBehaviour.OnTriggerEnter
+    public void OnToyCardTouchedDog(Vector3 toyPos)
     {
-        if (activeDog == null || treatEatCooldown > 0f || dogLevel >= 3) return;
+        if (activeDog == null || toyPlayCooldown > 0f || dogLevel >= 3) return;
 
-        treatEatCooldown = 4.0f;
+        toyPlayCooldown = 4.0f;
         StopBathingState();
-        LookDogAt(treatPos);
-        if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
+        LookDogAt(toyPos);
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
-        AddXP(15, "Treat card snack!");
+        StartCoroutine(PlayfulHopRoutine());
+        AddXP(15, "Playtime!");
+    }
+
+    // Makes Hufflepuff do 2 excited little hops when playing with his toy
+    private IEnumerator PlayfulHopRoutine()
+    {
+        if (activeDog == null) yield break;
+        isPlayingWithToy = true;
+
+        float floorY = activeDog.transform.position.y;
+        float duration = 0.7f;
+        float elapsed = 0f;
+
+        while (elapsed < duration && activeDog != null)
+        {
+            elapsed += Time.deltaTime;
+            float hop = Mathf.Abs(Mathf.Sin((elapsed / duration) * Mathf.PI * 2f)) * 0.14f;
+            Vector3 p = activeDog.transform.position;
+            activeDog.transform.position = new Vector3(p.x, floorY + hop, p.z);
+            yield return null;
+        }
+
+        if (activeDog != null)
+        {
+            Vector3 p = activeDog.transform.position;
+            activeDog.transform.position = new Vector3(p.x, floorY, p.z);
+        }
+
+        isPlayingWithToy = false;
     }
 
     // Hook to Bathe button
@@ -301,7 +466,11 @@ public class ARPetManager : MonoBehaviour
             activeDog.animator.SetBool("isBathing", true);
         }
         if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Play();
-        ShowFeedback($"Swipe across screen to scrub {dogName}!");
+
+        SpawnBathBubbles();
+        ShowFeedback(activeBubbles.Count > 0
+            ? $"Swipe the {activeBubbles.Count} bubbles to wash {dogName}!"
+            : $"Swipe across screen to scrub {dogName}!");
     }
 
     private void AddXP(int baseAmount, string actionLabel)
@@ -367,6 +536,9 @@ public class ARPetManager : MonoBehaviour
     // Hook to Play again / Submit pledge button on GraduationPanel
     public void SubmitPledgeAndRestart()
     {
+        StopAllCoroutines();
+        isPlayingWithToy = false;
+
         if (pledgeInput != null && FirebaseManager.Instance != null)
         {
             FirebaseManager.Instance.SavePledge(pledgeInput.text);
@@ -374,7 +546,7 @@ public class ARPetManager : MonoBehaviour
         }
 
         if (activeDog != null) Destroy(activeDog.gameObject);
-        HideTreat();
+        HideToy();
         ResetExperienceUI();
 
         if (FirebaseManager.Instance != null)
@@ -387,11 +559,12 @@ public class ARPetManager : MonoBehaviour
     private void ResetExperienceUI()
     {
         hasSpawnedDog = false;
-        hasSpottedTreat = false;
-        isTreatVisible = false;
+        hasSpottedToy = false;
+        isToyVisible = false;
+        isPlayingWithToy = false;
         dogLevel = 1;
         currentXP = 0;
-        isBathing = false;
+        StopBathingState();
 
         if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
         if (graduationPanel != null) graduationPanel.SetActive(false);

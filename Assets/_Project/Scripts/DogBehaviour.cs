@@ -10,12 +10,12 @@ public class DogBehaviour : MonoBehaviour
     public AudioClip barkSound;
     public AudioClip levelUpSound;
 
-    // Runs when the physical Treat Card touches the dog
+    // Runs when the physical Toy Card touches Hufflepuff
     private void OnTriggerEnter(Collider other)
     {
-        if (other.CompareTag("Treat") && ARPetManager.Instance != null)
+        if ((other.CompareTag("Toy") || other.CompareTag("Treat")) && ARPetManager.Instance != null)
         {
-            ARPetManager.Instance.OnTreatCardTouchedDog(other.transform.position);
+            ARPetManager.Instance.OnToyCardTouchedDog(other.transform.position);
         }
     }
 }
