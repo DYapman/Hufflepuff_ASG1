@@ -12712,6 +12712,11 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!1 &825612205 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 7263836510857772409, guid: 1874aa1208d109546b0e41454258da6c, type: 3}
+  m_PrefabInstance: {fileID: 2235750474317948950}
+  m_PrefabAsset: {fileID: 0}
 --- !u!224 &825612206 stripped
 RectTransform:
   m_CorrespondingSourceObject: {fileID: 1208994509788351823, guid: 1874aa1208d109546b0e41454258da6c, type: 3}
@@ -15495,7 +15500,16 @@ MonoBehaviour:
   dogName: Hufflepuff
   trackedImageManager: {fileID: 247719882}
   dogPrefab: {fileID: 1818762296}
-  toyPrefab: {fileID: 0}
+  toyPrefab: {fileID: 3276557329520506404, guid: 86df45afb383fb04386b91f0967a0791, type: 3}
+  maxLevel: 5
+  xpPerLevel: 30
+  feedXP: 10
+  bathXP: 15
+  toyXP: 15
+  walkXP: 5
+  feedCooldown: 2.5
+  toyChaseSpeed: 1
+  toyReachDistance: 0.35
   levelText: {fileID: 1498033925}
   xpText: {fileID: 772824450}
   xpSlider: {fileID: 1231630937}
@@ -15503,8 +15517,8 @@ MonoBehaviour:
   feedbackPill: {fileID: 241490945}
   feedbackText: {fileID: 241490947}
   careButtonsGroup: {fileID: 489362186}
-  bubbleArea: {fileID: 0}
-  bubbleUIPrefab: {fileID: 0}
+  bubbleArea: {fileID: 1618882950}
+  bubbleUIPrefab: {fileID: 825612205}
   bubblesToPop: 6
   bubblePopSound: {fileID: 0}
   graduationPanel: {fileID: 1178531210}

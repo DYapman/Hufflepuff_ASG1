@@ -21,9 +21,22 @@ public class ARPetManager : MonoBehaviour
     public GameObject dogPrefab;
     public GameObject toyPrefab;
 
+    [Header("Leveling & Pacing (Tweak Anytime in Inspector!)")]
+    public int maxLevel = 5;                   // Change to 10 if you want a longer goal
+    public int xpPerLevel = 60;                // Higher = slower leveling
+    public int feedXP = 10;
+    public int bathXP = 15;
+    public int toyXP = 15;
+    public int walkXP = 5;
+    public float feedCooldown = 2.5f;          // Wait for chewing animation before next feed
+
+    [Header("Toy Chase Settings")]
+    public float toyChaseSpeed = 1.0f;         // How fast Hufflepuff runs to the ball
+    public float toyReachDistance = 0.35f;     // How close he gets before playing
+
     [Header("HUDPanel UI")]
     public TextMeshProUGUI levelText;          // e.g. "Level 1"
-    public TextMeshProUGUI xpText;             // e.g. "15 / 30 XP"
+    public TextMeshProUGUI xpText;             // e.g. "15 / 60 XP"
     public Slider xpSlider;
     public TextMeshProUGUI instructionText;
     public GameObject feedbackPill;            // The coral pill object
@@ -45,13 +58,15 @@ public class ARPetManager : MonoBehaviour
 
     private bool hasSpawnedDog = false;
     private bool hasSpottedToy = false;
-    private bool isToyVisible = false;
+    private bool isToyVisible = false;         // True when real AR Toy_Card is tracked
+    private bool isEditorToyActive = false;    // True when ball is spawned via 'T' key in Editor
     private bool isPlayingWithToy = false;
     private float toyPlayCooldown = 0f;
+    private float feedCooldownTimer = 0f;
+    private float editorToySide = 1f;          // Alternates left/right in Editor so he runs across
 
     private int dogLevel = 1;
     private int currentXP = 0;
-    private int xpPerLevel = 30;
     private bool isBathing = false;
     private float walkTimer = 0f;
     private float feedbackHideTimer = 0f;
@@ -118,7 +133,7 @@ public class ARPetManager : MonoBehaviour
             SpawnDogAt(img.transform.position);
         }
 
-        // 2. TOY CARD -> Awareness (+5) & Play Interaction (+5)
+        // 2. TOY CARD -> Awareness (+5) & Dog Runs to Play (+5)
         if (IsToyCardName(img.referenceImage.name) && toyPrefab != null)
         {
             if (img.trackingState == TrackingState.Tracking)
@@ -132,6 +147,7 @@ public class ARPetManager : MonoBehaviour
                 }
 
                 isToyVisible = true;
+                isEditorToyActive = false;
                 HandleToyAwareness();
             }
             else
@@ -144,6 +160,7 @@ public class ARPetManager : MonoBehaviour
     private void HideToy()
     {
         isToyVisible = false;
+        isEditorToyActive = false;
         hasSpottedToy = false;
         if (activeToy != null) activeToy.SetActive(false);
     }
@@ -151,12 +168,13 @@ public class ARPetManager : MonoBehaviour
     // Object Awareness (+5 ITD): Dog notices the Toy Card the moment it enters view
     private void HandleToyAwareness()
     {
-        if (!hasSpawnedDog || activeDog == null || hasSpottedToy || dogLevel >= 3) return;
+        if (!hasSpawnedDog || activeDog == null || hasSpottedToy || dogLevel >= maxLevel) return;
 
         hasSpottedToy = true;
+        StopBathingState();
         LookDogAt(activeToy.transform.position);
         PlaySFX(activeDog.barkSound);
-        ShowFeedback($"{dogName} spotted a toy! Bring it closer to play!");
+        ShowFeedback($"{dogName} spotted the ball! Here he comes!");
     }
 
     private void SpawnDogAt(Vector3 spawnPos)
@@ -170,7 +188,7 @@ public class ARPetManager : MonoBehaviour
 
         if (careButtonsGroup != null) careButtonsGroup.SetActive(true);
         if (instructionText != null)
-            instructionText.text = $"{dogName} is here! Walk, play with a toy, feed, or bathe to reach Level 3.";
+            instructionText.text = $"{dogName} is here! Walk, play with a toy, feed, or bathe to reach Level {maxLevel}.";
 
         if (FirebaseManager.Instance != null)
             FirebaseManager.Instance.AddGlobalSelection();
@@ -191,7 +209,10 @@ public class ARPetManager : MonoBehaviour
         if (toyPlayCooldown > 0f)
             toyPlayCooldown -= Time.deltaTime;
 
-        // UNITY EDITOR TEST SHORTCUTS (Space = Spawn, W = Walk, T = Toy Card)
+        if (feedCooldownTimer > 0f)
+            feedCooldownTimer -= Time.deltaTime;
+
+        // UNITY EDITOR TEST SHORTCUTS (Space = Spawn, W = Walk, T = Spawn Ball for Hufflepuff to Chase)
         if (Keyboard.current != null && FirebaseManager.Instance != null && FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
             if (!hasSpawnedDog && Keyboard.current.spaceKey.wasPressedThisFrame && Camera.main != null)
@@ -199,40 +220,115 @@ public class ARPetManager : MonoBehaviour
                 Vector3 inFront = Camera.main.transform.position + Camera.main.transform.forward * 2.0f + Vector3.down * 0.5f;
                 SpawnDogAt(inFront);
             }
-            else if (hasSpawnedDog && dogLevel < 3)
+            else if (hasSpawnedDog && dogLevel < maxLevel)
             {
                 if (Keyboard.current.wKey.wasPressedThisFrame)
-                    AddXP(10, "Great walk!");
+                    AddXP(walkXP, "Great walk!");
 
                 if (Keyboard.current.tKey.wasPressedThisFrame)
-                {
-                    if (!hasSpottedToy)
-                    {
-                        hasSpottedToy = true;
-                        PlaySFX(activeDog.barkSound);
-                        ShowFeedback($"{dogName} spotted a toy! Bring it closer to play!");
-                    }
-                    else
-                    {
-                        OnToyCardTouchedDog(activeDog.transform.position + activeDog.transform.forward * 0.25f);
-                        hasSpottedToy = false;
-                    }
-                }
+                    HandleEditorToyKey();
             }
         }
 
-        if (!hasSpawnedDog || activeDog == null || dogLevel >= 3) return;
+        if (!hasSpawnedDog || activeDog == null || dogLevel >= maxLevel) return;
 
-        // Object-to-Object Proximity Check (+5 ITD)
-        if (isToyVisible && activeToy != null && toyPlayCooldown <= 0f)
+        // Priority: If the toy ball is out and ready, Hufflepuff runs to it instead of following the camera
+        bool shouldChaseToy = (isToyVisible || isEditorToyActive)
+                              && activeToy != null
+                              && activeToy.activeInHierarchy
+                              && toyPlayCooldown <= 0f
+                              && !isBathing
+                              && !isPlayingWithToy;
+
+        if (shouldChaseToy)
         {
-            float toyDist = Vector3.Distance(activeDog.transform.position, activeToy.transform.position);
-            if (toyDist < 0.40f)
-                OnToyCardTouchedDog(activeToy.transform.position);
+            HandleChaseToy();
+        }
+        else
+        {
+            HandleDogWalking();
         }
 
-        HandleDogWalking();
         HandleDogBathing();
+    }
+
+    private void HandleEditorToyKey()
+    {
+        if (activeDog == null || Camera.main == null || isPlayingWithToy || toyPlayCooldown > 0f) return;
+
+        StopBathingState();
+
+        // Spawn the ball on Hufflepuff's floor level to the left/right in front of the camera so he runs to it
+        Transform cam = Camera.main.transform;
+        Vector3 flatForward = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
+        Vector3 flatRight = Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized;
+        if (flatForward.sqrMagnitude < 0.01f) flatForward = Vector3.forward;
+        if (flatRight.sqrMagnitude < 0.01f) flatRight = Vector3.right;
+
+        Vector3 toyPos = cam.position + flatForward * 2.1f + flatRight * (editorToySide * 0.9f);
+        toyPos.y = activeDog.transform.position.y + 0.08f;
+
+        // If Hufflepuff is already standing near that spot, toss the ball to the opposite side
+        Vector3 flatToy = new Vector3(toyPos.x, activeDog.transform.position.y, toyPos.z);
+        if (Vector3.Distance(activeDog.transform.position, flatToy) < 0.9f)
+        {
+            editorToySide = -editorToySide;
+            toyPos = cam.position + flatForward * 2.1f + flatRight * (editorToySide * 0.9f);
+            toyPos.y = activeDog.transform.position.y + 0.08f;
+        }
+        else
+        {
+            editorToySide = -editorToySide;
+        }
+
+        if (toyPrefab != null)
+        {
+            if (activeToy == null)
+                activeToy = Instantiate(toyPrefab, toyPos, Quaternion.identity);
+            else
+            {
+                activeToy.SetActive(true);
+                activeToy.transform.position = toyPos;
+            }
+        }
+        else
+        {
+            Debug.LogWarning("Toy Prefab is empty! Drag ToyPrefab into GameManager -> ARPetManager -> Toy Prefab.");
+            return;
+        }
+
+        isEditorToyActive = true;
+        hasSpottedToy = false;
+        HandleToyAwareness();
+    }
+
+    // Moves Hufflepuff toward the ball until he reaches it
+    private void HandleChaseToy()
+    {
+        Vector3 flatToyPos = new Vector3(activeToy.transform.position.x, activeDog.transform.position.y, activeToy.transform.position.z);
+        float toyDist = Vector3.Distance(activeDog.transform.position, flatToyPos);
+
+        if (toyDist > toyReachDistance)
+        {
+            if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", true);
+            activeDog.transform.LookAt(flatToyPos);
+            activeDog.transform.position = Vector3.MoveTowards(activeDog.transform.position, flatToyPos, toyChaseSpeed * Time.deltaTime);
+        }
+        else
+        {
+            OnToyCardTouchedDog(activeToy.transform.position);
+        }
+    }
+
+    private IEnumerator HideEditorToyAfterDelay(float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        if (!isToyVisible && isEditorToyActive)
+        {
+            isEditorToyActive = false;
+            hasSpottedToy = false;
+            if (activeToy != null) activeToy.SetActive(false);
+        }
     }
 
     private void HandleDogWalking()
@@ -257,10 +353,10 @@ public class ARPetManager : MonoBehaviour
             activeDog.transform.position = Vector3.MoveTowards(activeDog.transform.position, flatCamPos, 0.8f * Time.deltaTime);
 
             walkTimer += Time.deltaTime;
-            if (walkTimer >= 2.0f)
+            if (walkTimer >= 2.5f)
             {
                 walkTimer = 0f;
-                AddXP(5, "Great walk!");
+                AddXP(walkXP, "Great walk!");
             }
         }
         else
@@ -388,7 +484,7 @@ public class ARPetManager : MonoBehaviour
         StopBathingState();
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
-        AddXP(15, "Squeaky clean!");
+        AddXP(bathXP, "Squeaky clean!");
     }
 
     private void StopBathingState()
@@ -405,26 +501,38 @@ public class ARPetManager : MonoBehaviour
     // Hook to Feed button
     public void FeedDog()
     {
-        if (activeDog == null || dogLevel >= 3) return;
+        if (activeDog == null || dogLevel >= maxLevel) return;
+
+        if (feedCooldownTimer > 0f)
+        {
+            ShowFeedback($"{dogName} is still chewing!");
+            return;
+        }
+
+        feedCooldownTimer = feedCooldown;
         StopBathingState();
         if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
-        AddXP(15, "Yum!");
+        AddXP(feedXP, "Yum!");
     }
 
-    // Triggered by Toy Card proximity or DogBehaviour.OnTriggerEnter
+    // Triggered when Hufflepuff reaches the ball or touches its collider
     public void OnToyCardTouchedDog(Vector3 toyPos)
     {
-        if (activeDog == null || toyPlayCooldown > 0f || dogLevel >= 3) return;
+        if (activeDog == null || toyPlayCooldown > 0f || dogLevel >= maxLevel) return;
 
         toyPlayCooldown = 4.0f;
         StopBathingState();
+        if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
         LookDogAt(toyPos);
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
         StartCoroutine(PlayfulHopRoutine());
-        AddXP(15, "Playtime!");
+        AddXP(toyXP, "Playtime!");
+
+        if (isEditorToyActive)
+            StartCoroutine(HideEditorToyAfterDelay(1.5f));
     }
 
     // Makes Hufflepuff do 2 excited little hops when playing with his toy
@@ -458,7 +566,7 @@ public class ARPetManager : MonoBehaviour
     // Hook to Bathe button
     public void StartBath()
     {
-        if (activeDog == null || dogLevel >= 3) return;
+        if (activeDog == null || dogLevel >= maxLevel) return;
         isBathing = true;
         if (activeDog.animator != null)
         {
@@ -475,6 +583,8 @@ public class ARPetManager : MonoBehaviour
 
     private void AddXP(int baseAmount, string actionLabel)
     {
+        if (dogLevel >= maxLevel) return;
+
         int multiplier = (FirebaseManager.Instance != null && FirebaseManager.Instance.isDoubleXPActive) ? 2 : 1;
         int gained = baseAmount * multiplier;
         currentXP += gained;
@@ -482,17 +592,24 @@ public class ARPetManager : MonoBehaviour
         string boostTag = multiplier == 2 ? " (2X)" : "";
         ShowFeedback($"{actionLabel} +{gained} XP{boostTag}");
 
-        if (currentXP >= xpPerLevel)
+        bool leveledUp = false;
+        while (currentXP >= xpPerLevel && dogLevel < maxLevel)
         {
+            currentXP -= xpPerLevel;
             dogLevel++;
-            currentXP = 0;
+            leveledUp = true;
+        }
+
+        if (leveledUp)
+        {
             PlaySFX(activeDog.levelUpSound);
 
             if (FirebaseManager.Instance != null)
                 FirebaseManager.Instance.SaveDogLevel(dogLevel);
 
-            if (dogLevel >= 3)
+            if (dogLevel >= maxLevel)
             {
+                currentXP = xpPerLevel; // Fill bar to 100% on Graduation
                 StopBathingState();
                 if (activeDog != null && activeDog.animator != null)
                     activeDog.animator.SetBool("isWalking", false);
@@ -500,9 +617,10 @@ public class ARPetManager : MonoBehaviour
                 if (graduationPanel != null) graduationPanel.SetActive(true);
                 if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
                 if (instructionText != null)
-                    instructionText.text = $"Graduated! {dogName} reached Level 3!";
+                    instructionText.text = $"Graduated! {dogName} reached Level {maxLevel}!";
             }
         }
+
         UpdateHUD();
     }
 
@@ -561,7 +679,10 @@ public class ARPetManager : MonoBehaviour
         hasSpawnedDog = false;
         hasSpottedToy = false;
         isToyVisible = false;
+        isEditorToyActive = false;
         isPlayingWithToy = false;
+        toyPlayCooldown = 0f;
+        feedCooldownTimer = 0f;
         dogLevel = 1;
         currentXP = 0;
         StopBathingState();
