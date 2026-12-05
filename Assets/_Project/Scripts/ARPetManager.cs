@@ -20,6 +20,12 @@ public class ARPetManager : MonoBehaviour
     [Header("3D Prefabs")]
     public GameObject dogPrefab;
     public GameObject toyPrefab;
+    public GameObject foodBowlPrefab;          // Drag your textured FoodBowlPrefab here
+
+    [Header("Food Bowl Settings (Tweak Position Here!)")]
+    public float bowlForwardOffset = 0.45f;    // Distance in front of Hufflepuff's chest/mouth
+    public float bowlHeightOffset = 0.0f;      // Raise/lower slightly if bowl sinks into floor
+    public float bowlShowDuration = 2.8f;      // How long the bowl stays while he eats
 
     [Header("Leveling & Pacing (Tweak Anytime in Inspector!)")]
     public int maxLevel = 5;                   // Change to 10 if you want a longer goal
@@ -28,7 +34,7 @@ public class ARPetManager : MonoBehaviour
     public int bathXP = 15;
     public int toyXP = 15;
     public int walkXP = 5;
-    public float feedCooldown = 2.5f;          // Wait for chewing animation before next feed
+    public float feedCooldown = 2.8f;          // Wait for chewing animation before next feed
 
     [Header("Toy Chase Settings")]
     public float toyChaseSpeed = 1.0f;         // How fast Hufflepuff runs to the ball
@@ -56,15 +62,19 @@ public class ARPetManager : MonoBehaviour
 
     private DogBehaviour activeDog;
     private GameObject activeToy;
+    private GameObject activeFoodBowl;
 
     private bool hasSpawnedDog = false;
     private bool hasSpottedToy = false;
     private bool isToyVisible = false;         // True when real AR Toy_Card is tracked
     private bool isEditorToyActive = false;    // True when ball is spawned via 'T' key in Editor
     private bool isPlayingWithToy = false;
+    private bool isEating = false;             // Keeps Hufflepuff standing at his bowl while eating
     private float toyPlayCooldown = 0f;
     private float feedCooldownTimer = 0f;
     private float editorToySide = 1f;          // Alternates left/right in Editor so he runs across
+
+    private Coroutine hideBowlCoroutine;
 
     private int dogLevel = 1;
     private int currentXP = 0;
@@ -190,6 +200,52 @@ public class ARPetManager : MonoBehaviour
         if (activeToy != null) activeToy.SetActive(false);
     }
 
+    private void SpawnFoodBowlInFrontOfDog()
+    {
+        if (foodBowlPrefab == null || activeDog == null) return;
+
+        // Place the bowl flat on the floor right in front of Hufflepuff's nose
+        Vector3 flatForward = Vector3.ProjectOnPlane(activeDog.transform.forward, Vector3.up).normalized;
+        if (flatForward.sqrMagnitude < 0.01f) flatForward = Vector3.forward;
+
+        Vector3 bowlPos = activeDog.transform.position
+                          + flatForward * bowlForwardOffset
+                          + Vector3.up * bowlHeightOffset;
+        Quaternion bowlRot = Quaternion.Euler(0f, activeDog.transform.eulerAngles.y, 0f);
+
+        if (activeFoodBowl == null)
+        {
+            activeFoodBowl = Instantiate(foodBowlPrefab, bowlPos, bowlRot);
+        }
+        else
+        {
+            activeFoodBowl.SetActive(true);
+            activeFoodBowl.transform.SetPositionAndRotation(bowlPos, bowlRot);
+        }
+
+        if (hideBowlCoroutine != null)
+            StopCoroutine(hideBowlCoroutine);
+        hideBowlCoroutine = StartCoroutine(HideFoodBowlAfterDelay(bowlShowDuration));
+    }
+
+    private IEnumerator HideFoodBowlAfterDelay(float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        HideFoodBowl();
+    }
+
+    private void HideFoodBowl()
+    {
+        isEating = false;
+        if (hideBowlCoroutine != null)
+        {
+            StopCoroutine(hideBowlCoroutine);
+            hideBowlCoroutine = null;
+        }
+        if (activeFoodBowl != null)
+            activeFoodBowl.SetActive(false);
+    }
+
     // Object Awareness (+5 ITD): Dog notices the Toy Card the moment it enters view
     private void HandleToyAwareness()
     {
@@ -197,6 +253,7 @@ public class ARPetManager : MonoBehaviour
 
         hasSpottedToy = true;
         StopBathingState();
+        HideFoodBowl();
         LookDogAt(activeToy.transform.position);
         PlaySFX(activeDog.barkSound);
         ShowFeedback($"{dogName} spotted the ball! Here he comes!");
@@ -265,6 +322,7 @@ public class ARPetManager : MonoBehaviour
                               && activeToy.activeInHierarchy
                               && toyPlayCooldown <= 0f
                               && !isBathing
+                              && !isEating
                               && !isPlayingWithToy;
 
         if (shouldChaseToy)
@@ -284,6 +342,7 @@ public class ARPetManager : MonoBehaviour
         if (activeDog == null || Camera.main == null || isPlayingWithToy || toyPlayCooldown > 0f) return;
 
         StopBathingState();
+        HideFoodBowl();
 
         // Spawn the ball on Hufflepuff's floor level to the left/right in front of the camera so he runs to it
         Transform cam = Camera.main.transform;
@@ -362,8 +421,8 @@ public class ARPetManager : MonoBehaviour
     {
         if (Camera.main == null) return;
 
-        // Stand still while bathing or doing a playful toy hop
-        if (isBathing || isPlayingWithToy)
+        // Stand still while bathing, eating from his bowl, or doing a playful toy hop
+        if (isBathing || isEating || isPlayingWithToy)
         {
             if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
             return;
@@ -632,8 +691,17 @@ public class ARPetManager : MonoBehaviour
         }
 
         feedCooldownTimer = feedCooldown;
+        isEating = true;
         StopBathingState();
-        if (activeDog.animator != null) activeDog.animator.SetTrigger("doEat");
+
+        if (activeDog.animator != null)
+        {
+            activeDog.animator.SetBool("isWalking", false);
+            activeDog.animator.SetTrigger("doEat");
+        }
+
+        SpawnFoodBowlInFrontOfDog();
+
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
         PlaySFX(activeDog.barkSound);
         AddXP(feedXP, "Yum!");
@@ -646,6 +714,7 @@ public class ARPetManager : MonoBehaviour
 
         toyPlayCooldown = 4.0f;
         StopBathingState();
+        HideFoodBowl();
         if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
         LookDogAt(toyPos);
         if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
@@ -697,6 +766,7 @@ public class ARPetManager : MonoBehaviour
             return;
         }
 
+        HideFoodBowl();
         isBathing = true;
         if (activeDog.animator != null)
         {
@@ -742,6 +812,7 @@ public class ARPetManager : MonoBehaviour
             {
                 currentXP = xpPerLevel; // Fill bar to 100% on Graduation
                 StopBathingState();
+                HideFoodBowl();
                 if (activeDog != null && activeDog.animator != null)
                     activeDog.animator.SetBool("isWalking", false);
 
@@ -790,6 +861,7 @@ public class ARPetManager : MonoBehaviour
     public void SubmitPledgeAndRestart()
     {
         StopAllCoroutines();
+        hideBowlCoroutine = null;
         isPlayingWithToy = false;
 
         if (pledgeInput != null && FirebaseManager.Instance != null)
@@ -801,6 +873,7 @@ public class ARPetManager : MonoBehaviour
 
         if (activeDog != null) Destroy(activeDog.gameObject);
         HideToy();
+        HideFoodBowl();
         ResetExperienceUI();
 
         if (FirebaseManager.Instance != null)
@@ -817,11 +890,13 @@ public class ARPetManager : MonoBehaviour
         isToyVisible = false;
         isEditorToyActive = false;
         isPlayingWithToy = false;
+        isEating = false;
         toyPlayCooldown = 0f;
         feedCooldownTimer = 0f;
         dogLevel = 1;
         currentXP = 0;
         StopBathingState();
+        HideFoodBowl();
 
         if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
         if (graduationPanel != null) graduationPanel.SetActive(false);

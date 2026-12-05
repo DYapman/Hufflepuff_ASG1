@@ -5818,6 +5818,10 @@ MonoBehaviour:
   trackedImageManager: {fileID: 247719882}
   dogPrefab: {fileID: 4045949647124763807, guid: aa529631120c3be4cb944583238d0010, type: 3}
   toyPrefab: {fileID: 3276557329520506404, guid: 86df45afb383fb04386b91f0967a0791, type: 3}
+  foodBowlPrefab: {fileID: 372021789907475890, guid: 0d04ed4fd006fc8419fdc8435de90102, type: 3}
+  bowlForwardOffset: 0.45
+  bowlHeightOffset: 0
+  bowlShowDuration: 2.8
   maxLevel: 5
   xpPerLevel: 30
   feedXP: 10
@@ -6915,63 +6919,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2068148726}
   m_CullTransparentMesh: 1
---- !u!1001 &2378643323392140146
-PrefabInstance:
-  m_ObjectHideFlags: 0
-  serializedVersion: 2
-  m_Modification:
-    serializedVersion: 3
-    m_TransformParent: {fileID: 0}
-    m_Modifications:
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalPosition.x
-      value: -0.003
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalPosition.y
-      value: 0.304
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalPosition.z
-      value: -0.7
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalRotation.w
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalRotation.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalRotation.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalRotation.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 3699629316662866792, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 4045949647124763807, guid: aa529631120c3be4cb944583238d0010, type: 3}
-      propertyPath: m_Name
-      value: DogPrefab
-      objectReference: {fileID: 0}
-    m_RemovedComponents: []
-    m_RemovedGameObjects: []
-    m_AddedGameObjects: []
-    m_AddedComponents: []
-  m_SourcePrefab: {fileID: 100100000, guid: aa529631120c3be4cb944583238d0010, type: 3}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -6982,4 +6929,3 @@ SceneRoots:
   - {fileID: 1707220046}
   - {fileID: 1633919669}
   - {fileID: 1534408441}
-  - {fileID: 2378643323392140146}
