@@ -127,7 +127,7 @@ public class FirebaseManager : MonoBehaviour
                 SetStatus(GetFriendlyAuthError(task.Exception, isLogin: true), true);
                 return;
             }
-            EnterGameOnline();
+            LoadUserProgressAndEnterGame();
         });
     }
 
@@ -159,7 +159,10 @@ public class FirebaseManager : MonoBehaviour
                 SetStatus(GetFriendlyAuthError(task.Exception, isLogin: false), true);
                 return;
             }
-            EnterGameOnline();
+
+            // Create initial save record for the brand new account
+            SaveUserProgress(1, 0);
+            EnterGameOnline(1, 0, isReturningPlayer: false);
         });
     }
 
@@ -178,7 +181,75 @@ public class FirebaseManager : MonoBehaviour
             if (task.IsFaulted || task.IsCanceled)
                 EnterGameOffline("Auth unavailable — switched smoothly to Offline Mode!");
             else
-                EnterGameOnline();
+                EnterGameOnline(1, 0, isReturningPlayer: false);
+        });
+    }
+
+    // Loads saved dogLevel & currentXP for the signed-in account before opening HUDPanel
+    private void LoadUserProgressAndEnterGame()
+    {
+        if (!isFirebaseReady || dbRef == null || auth == null || auth.CurrentUser == null)
+        {
+            EnterGameOnline(1, 0, isReturningPlayer: false);
+            return;
+        }
+
+        string uid = auth.CurrentUser.UserId;
+        SetStatus("Loading your saved progress...", false);
+
+        dbRef.Child("users").Child(uid).GetValueAsync().ContinueWithOnMainThread(task =>
+        {
+            int savedLevel = 1;
+            int savedXP = 0;
+            bool foundSave = false;
+
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                Debug.LogWarning("Could not load user save (check Firebase Rules for 'users'): " + task.Exception);
+            }
+            else if (task.Result != null && task.Result.Exists)
+            {
+                if (task.Result.Child("dogLevel").Value != null)
+                {
+                    int.TryParse(task.Result.Child("dogLevel").Value.ToString(), out savedLevel);
+                    foundSave = true;
+                }
+                if (task.Result.Child("currentXP").Value != null)
+                {
+                    int.TryParse(task.Result.Child("currentXP").Value.ToString(), out savedXP);
+                }
+                if (savedLevel < 1) savedLevel = 1;
+                if (savedXP < 0) savedXP = 0;
+            }
+
+            EnterGameOnline(savedLevel, savedXP, isReturningPlayer: foundSave && (savedLevel > 1 || savedXP > 0));
+        });
+    }
+
+    // Saves this account's personal Level & XP to Firebase (called automatically whenever XP changes)
+    public void SaveUserProgress(int level, int xp)
+    {
+        if (!isFirebaseReady || dbRef == null || auth == null || auth.CurrentUser == null) return;
+        if (auth.CurrentUser.IsAnonymous) return; // Keep Guest sessions temporary
+
+        string uid = auth.CurrentUser.UserId;
+        string userEmail = !string.IsNullOrEmpty(auth.CurrentUser.Email)
+            ? auth.CurrentUser.Email
+            : "Adopter";
+
+        Dictionary<string, object> userData = new Dictionary<string, object>
+        {
+            { "email", userEmail },
+            { "dogKey", dogDbKey },
+            { "dogLevel", level },
+            { "currentXP", xp },
+            { "lastPlayed", ServerValue.Timestamp }
+        };
+
+        dbRef.Child("users").Child(uid).SetValueAsync(userData).ContinueWithOnMainThread(task =>
+        {
+            if (task.IsFaulted)
+                Debug.LogError("Failed to save user progress (check Firebase Rules for 'users'): " + task.Exception);
         });
     }
 
@@ -221,11 +292,14 @@ public class FirebaseManager : MonoBehaviour
         authStatusText.color = isError ? errorStatusColor : normalStatusColor;
     }
 
-    private void EnterGameOnline()
+    private void EnterGameOnline(int loadedLevel, int loadedXP, bool isReturningPlayer)
     {
         SetStatus("Sign in to save your pup's progress", false);
         startPanel.SetActive(false);
         hudPanel.SetActive(true);
+
+        if (ARPetManager.Instance != null)
+            ARPetManager.Instance.ApplyLoadedProgress(loadedLevel, loadedXP, isReturningPlayer);
     }
 
     private void EnterGameOffline(string reason)
@@ -233,8 +307,12 @@ public class FirebaseManager : MonoBehaviour
         SetStatus(reason, false);
         startPanel.SetActive(false);
         hudPanel.SetActive(true);
+
         if (ARPetManager.Instance != null)
+        {
+            ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
             ARPetManager.Instance.ShowFeedback("Offline Mode Active");
+        }
     }
 
     public void AddGlobalSelection()

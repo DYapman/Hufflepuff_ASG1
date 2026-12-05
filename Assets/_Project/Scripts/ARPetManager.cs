@@ -44,8 +44,9 @@ public class ARPetManager : MonoBehaviour
     public GameObject careButtonsGroup;        // The bottom cream Care card
 
     [Header("Bath Swipe Bubbles UI")]
-    public RectTransform bubbleArea;           // Empty box in middle of HUDPanel
+    public RectTransform bubbleArea;           // Empty box inside HUDPanel
     public GameObject bubbleUIPrefab;          // UI Image prefab with your bubble sprite
+    public TextMeshProUGUI bubbleCountText;    // Optional dedicated counter (can leave empty!)
     public int bubblesToPop = 6;               // How many bubbles to swipe off
     public AudioClip bubblePopSound;           // Optional pop sound
 
@@ -104,6 +105,30 @@ public class ARPetManager : MonoBehaviour
             parentCanvas = bubbleArea.GetComponentInParent<Canvas>();
 
         ResetExperienceUI();
+    }
+
+    // Called by FirebaseManager right after Login / Register / Guest
+    public void ApplyLoadedProgress(int savedLevel, int savedXP, bool showWelcomeBack)
+    {
+        dogLevel = Mathf.Clamp(savedLevel, 1, maxLevel);
+        currentXP = Mathf.Clamp(savedXP, 0, xpPerLevel);
+
+        if (dogLevel >= maxLevel)
+        {
+            currentXP = xpPerLevel;
+            if (graduationPanel != null) graduationPanel.SetActive(true);
+            if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
+            if (instructionText != null)
+                instructionText.text = $"Graduated! {dogName} reached Level {maxLevel}!";
+        }
+        else
+        {
+            if (graduationPanel != null) graduationPanel.SetActive(false);
+            if (showWelcomeBack)
+                ShowFeedback($"Welcome back! Level {dogLevel} ({currentXP}/{xpPerLevel} XP)");
+        }
+
+        UpdateHUD();
     }
 
     private void OnImagesChanged(ARTrackablesChangedEventArgs<ARTrackedImage> args)
@@ -186,9 +211,11 @@ public class ARPetManager : MonoBehaviour
         if (Camera.main != null)
             LookDogAt(Camera.main.transform.position);
 
-        if (careButtonsGroup != null) careButtonsGroup.SetActive(true);
-        if (instructionText != null)
-            instructionText.text = $"{dogName} is here! Walk, play with a toy, feed, or bathe to reach Level {maxLevel}.";
+        if (dogLevel < maxLevel)
+        {
+            if (careButtonsGroup != null) careButtonsGroup.SetActive(true);
+            RestoreDefaultInstruction();
+        }
 
         if (FirebaseManager.Instance != null)
             FirebaseManager.Instance.AddGlobalSelection();
@@ -198,7 +225,7 @@ public class ARPetManager : MonoBehaviour
 
     private void Update()
     {
-        // Auto-hide coral feedback pill after 3 seconds (stays visible while bathing so you see bubble count)
+        // Auto-hide coral feedback pill after 3 seconds (stays visible while bathing so you see bubbles left)
         if (feedbackHideTimer > 0f && !isBathing)
         {
             feedbackHideTimer -= Time.deltaTime;
@@ -375,8 +402,8 @@ public class ARPetManager : MonoBehaviour
         {
             ActiveBubble b = activeBubbles[i];
             if (b.rect == null) continue;
-            float bobY = Mathf.Sin(Time.time * 3.0f + b.phase) * 12f;
-            float bobX = Mathf.Cos(Time.time * 2.0f + b.phase) * 6f;
+            float bobY = Mathf.Sin(Time.time * 3.0f + b.phase) * 14f;
+            float bobX = Mathf.Cos(Time.time * 2.0f + b.phase) * 8f;
             b.rect.anchoredPosition = b.basePos + new Vector2(bobX, bobY);
         }
 
@@ -419,9 +446,14 @@ public class ARPetManager : MonoBehaviour
                     PlaySFX(bubblePopSound != null ? bubblePopSound : activeDog.barkSound);
 
                     if (activeBubbles.Count > 0)
-                        ShowFeedback($"Pop! {activeBubbles.Count} bubbles left!");
+                    {
+                        UpdateBubbleCountUI(justPopped: true);
+                    }
                     else
+                    {
                         FinishBath();
+                        break;
+                    }
                 }
             }
         }
@@ -440,21 +472,79 @@ public class ARPetManager : MonoBehaviour
 
         bubbleArea.gameObject.SetActive(true);
         if (parentCanvas == null) parentCanvas = bubbleArea.GetComponentInParent<Canvas>();
+        Canvas.ForceUpdateCanvases();
 
-        float halfW = bubbleArea.rect.width > 80f ? bubbleArea.rect.width * 0.38f : 220f;
-        float halfH = bubbleArea.rect.height > 80f ? bubbleArea.rect.height * 0.38f : 240f;
+        // Compute wide, screen-filling playable bounds (even if BubbleArea is still small in Inspector)
+        RectTransform canvasRect = parentCanvas != null ? parentCanvas.GetComponent<RectTransform>() : null;
+        float usableW;
+        float usableH;
+        float centerOffsetY = 0f;
 
-        for (int i = 0; i < bubblesToPop; i++)
+        if (bubbleArea.rect.width >= 400f && bubbleArea.rect.height >= 400f)
+        {
+            usableW = bubbleArea.rect.width - 140f;
+            usableH = bubbleArea.rect.height - 140f;
+        }
+        else if (canvasRect != null && canvasRect.rect.width > 100f)
+        {
+            // Spread across 78% of screen width & 52% of screen height (safe from top bar & bottom Care card)
+            bubbleArea.anchoredPosition = Vector2.zero;
+            usableW = canvasRect.rect.width * 0.78f;
+            usableH = canvasRect.rect.height * 0.52f;
+            centerOffsetY = canvasRect.rect.height * 0.03f;
+        }
+        else
+        {
+            usableW = 750f;
+            usableH = 900f;
+        }
+
+        // Divide area into balanced grid zones so bubbles spread across the whole screen without clumping
+        int count = Mathf.Max(1, bubblesToPop);
+        int cols = (usableW >= usableH)
+            ? Mathf.CeilToInt(Mathf.Sqrt(count))
+            : (count <= 4 ? 2 : (count <= 8 ? 2 : 3));
+        int rows = Mathf.CeilToInt((float)count / cols);
+
+        List<int> cellIndices = new List<int>(cols * rows);
+        for (int c = 0; c < cols * rows; c++)
+            cellIndices.Add(c);
+
+        // Shuffle zones so bubble layout feels fresh every bath
+        for (int i = cellIndices.Count - 1; i > 0; i--)
+        {
+            int swap = Random.Range(0, i + 1);
+            int tmp = cellIndices[i];
+            cellIndices[i] = cellIndices[swap];
+            cellIndices[swap] = tmp;
+        }
+
+        float cellW = usableW / cols;
+        float cellH = usableH / rows;
+
+        for (int i = 0; i < count; i++)
         {
             GameObject bObj = Instantiate(bubbleUIPrefab, bubbleArea);
             RectTransform rt = bObj.GetComponent<RectTransform>();
             if (rt == null) continue;
 
-            // Scatter bubbles nicely around the middle of the screen
-            Vector2 pos = new Vector2(Random.Range(-halfW, halfW), Random.Range(-halfH, halfH));
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+
+            int cell = cellIndices[i];
+            int col = cell % cols;
+            int row = cell / cols;
+
+            float baseX = -usableW * 0.5f + cellW * (col + 0.5f);
+            float baseY = -usableH * 0.5f + cellH * (row + 0.5f) + centerOffsetY;
+
+            // Natural random offset inside each zone
+            float jitterX = Random.Range(-cellW * 0.25f, cellW * 0.25f);
+            float jitterY = Random.Range(-cellH * 0.25f, cellH * 0.25f);
+            Vector2 pos = new Vector2(baseX + jitterX, baseY + jitterY);
             rt.anchoredPosition = pos;
 
-            float randScale = Random.Range(0.75f, 1.25f);
+            float randScale = Random.Range(0.8f, 1.25f);
             rt.localScale = new Vector3(randScale, randScale, 1f);
 
             activeBubbles.Add(new ActiveBubble
@@ -464,6 +554,26 @@ public class ARPetManager : MonoBehaviour
                 phase = Random.Range(0f, Mathf.PI * 2f)
             });
         }
+    }
+
+    private void UpdateBubbleCountUI(bool justPopped)
+    {
+        int left = activeBubbles.Count;
+        string bubbleWord = left == 1 ? "bubble" : "bubbles";
+
+        if (bubbleCountText != null)
+        {
+            bubbleCountText.gameObject.SetActive(true);
+            bubbleCountText.text = $"Bubbles left: {left} / {bubblesToPop}";
+        }
+
+        if (instructionText != null)
+            instructionText.text = $"Swipe to pop all bubbles! ({left} {bubbleWord} left)";
+
+        string msg = justPopped
+            ? (left == 1 ? "Pop! 1 bubble left — almost done!" : $"Pop! {left} / {bubblesToPop} bubbles left!")
+            : $"Swipe {left} bubbles to wash {dogName}!";
+        ShowFeedback(msg);
     }
 
     private void ClearBathBubbles()
@@ -477,6 +587,9 @@ public class ARPetManager : MonoBehaviour
 
         if (bubbleArea != null)
             bubbleArea.gameObject.SetActive(false);
+
+        if (bubbleCountText != null)
+            bubbleCountText.gameObject.SetActive(false);
     }
 
     private void FinishBath()
@@ -489,6 +602,7 @@ public class ARPetManager : MonoBehaviour
 
     private void StopBathingState()
     {
+        bool wasBathing = isBathing;
         isBathing = false;
         ClearBathBubbles();
         if (activeDog != null)
@@ -496,6 +610,14 @@ public class ARPetManager : MonoBehaviour
             if (activeDog.animator != null) activeDog.animator.SetBool("isBathing", false);
             if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Stop();
         }
+        if (wasBathing && hasSpawnedDog && dogLevel < maxLevel)
+            RestoreDefaultInstruction();
+    }
+
+    private void RestoreDefaultInstruction()
+    {
+        if (instructionText != null)
+            instructionText.text = $"{dogName} is here! Walk, play with a toy, feed, or bathe to reach Level {maxLevel}.";
     }
 
     // Hook to Feed button
@@ -567,6 +689,14 @@ public class ARPetManager : MonoBehaviour
     public void StartBath()
     {
         if (activeDog == null || dogLevel >= maxLevel) return;
+
+        // If already bathing, remind the player instead of resetting their popped bubbles
+        if (isBathing && activeBubbles.Count > 0)
+        {
+            UpdateBubbleCountUI(justPopped: false);
+            return;
+        }
+
         isBathing = true;
         if (activeDog.animator != null)
         {
@@ -576,9 +706,10 @@ public class ARPetManager : MonoBehaviour
         if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Play();
 
         SpawnBathBubbles();
-        ShowFeedback(activeBubbles.Count > 0
-            ? $"Swipe the {activeBubbles.Count} bubbles to wash {dogName}!"
-            : $"Swipe across screen to scrub {dogName}!");
+        if (activeBubbles.Count > 0)
+            UpdateBubbleCountUI(justPopped: false);
+        else
+            ShowFeedback($"Swipe across screen to scrub {dogName}!");
     }
 
     private void AddXP(int baseAmount, string actionLabel)
@@ -621,6 +752,10 @@ public class ARPetManager : MonoBehaviour
             }
         }
 
+        // Save this player's personal Level & XP to Firebase every time XP updates
+        if (FirebaseManager.Instance != null)
+            FirebaseManager.Instance.SaveUserProgress(dogLevel, currentXP);
+
         UpdateHUD();
     }
 
@@ -660,6 +795,7 @@ public class ARPetManager : MonoBehaviour
         if (pledgeInput != null && FirebaseManager.Instance != null)
         {
             FirebaseManager.Instance.SavePledge(pledgeInput.text);
+            FirebaseManager.Instance.SaveUserProgress(1, 0); // Reset cloud save for next playthrough
             pledgeInput.text = "";
         }
 
