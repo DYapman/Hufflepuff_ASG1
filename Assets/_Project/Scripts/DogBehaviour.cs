@@ -23,15 +23,15 @@ public class DogBehaviour : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        // Unity calls this when another trigger collider overlaps the dog, only toy and treat cards trigger playtime
+        // Unity calls this when another trigger collider overlaps the dog, used here to detect toy cards
         if (!other.CompareTag("Toy") && !other.CompareTag("Treat"))
         {
             return;
         }
 
-        // hand off to ARPetManager with the card's world position
         if (ARPetManager.Instance != null)
         {
+            // hand off the card's world position so ARPetManager can run playtime
             ARPetManager.Instance.OnToyCardTouchedDog(other.transform.position);
         }
     }

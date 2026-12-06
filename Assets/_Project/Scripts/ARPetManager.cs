@@ -19,6 +19,14 @@ public class ARPetManager : MonoBehaviour
 {
     public static ARPetManager Instance;
 
+    private enum DogMood
+    {
+        Happy,
+        Hungry,
+        Dirty,
+        Bored
+    }
+
     [Header("Pup Info")]
     public string dogName = "Hufflepuff";
 
@@ -53,6 +61,7 @@ public class ARPetManager : MonoBehaviour
     public TextMeshProUGUI xpText;
     public Slider xpSlider;
     public TextMeshProUGUI instructionText;
+    public TextMeshProUGUI moodText;
     public GameObject feedbackPill;
     public TextMeshProUGUI feedbackText;
     public GameObject careButtonsGroup;
@@ -88,7 +97,11 @@ public class ARPetManager : MonoBehaviour
     private int level = 1;
     private int xp = 0;
 
+    private DogMood currentMood = DogMood.Hungry;
+    private DogMood lastNeed = DogMood.Hungry;
+
     private Coroutine bowlTimer;
+    private Coroutine moodTimer;
 
     private List<RectTransform> bubbleRects = new List<RectTransform>();
     private List<Vector2> bubblePositions = new List<Vector2>();
@@ -103,7 +116,7 @@ public class ARPetManager : MonoBehaviour
 
     private void OnEnable()
     {
-        // Runs when this object activates, subscribes to AR Foundation's tracked image event
+        // Runs when this object activates, hooks into AR Foundation's tracked image event
         if (trackedImageManager != null)
         {
             trackedImageManager.trackablesChanged.AddListener(OnImagesChanged);
@@ -112,7 +125,7 @@ public class ARPetManager : MonoBehaviour
 
     private void OnDisable()
     {
-        // Runs when disabled, unsubscribes so AR Foundation doesn't keep notifying an inactive script
+        // Runs when disabled, unhooks the event so AR Foundation stops notifying an inactive script
         if (trackedImageManager != null)
         {
             trackedImageManager.trackablesChanged.RemoveListener(OnImagesChanged);
@@ -121,7 +134,7 @@ public class ARPetManager : MonoBehaviour
 
     private void Start()
     {
-        // Runs once before the first frame, caches the parent Canvas for bubble screen bounds and resets the UI
+        // Runs once before the first frame, caches the parent Canvas for bubble bounds and resets the UI
         if (bubbleArea != null)
         {
             uiCanvas = bubbleArea.GetComponentInParent<Canvas>();
@@ -132,13 +145,12 @@ public class ARPetManager : MonoBehaviour
 
     private void Update()
     {
-        // Runs every frame to tick timers, check editor keys, move the dog and handle bath swiping
+        // Runs every frame to tick timers, poll editor keys, move the dog and drive bath swiping
         UpdateTimers();
         CheckEditorKeys();
 
         if (!dogSpawned || dog == null || level >= maxLevel)
         {
-            // nothing to move or bathe until the dog is in the scene and below max level
             return;
         }
 
@@ -155,13 +167,12 @@ public class ARPetManager : MonoBehaviour
     /// </summary>
     public void ApplyLoadedProgress(int savedLevel, int savedXP, bool showWelcomeBack)
     {
-        // Clamps saved values into the current range, opens graduation if maxed out, then refreshes the HUD
         level = Mathf.Clamp(savedLevel, 1, maxLevel);
         xp = Mathf.Clamp(savedXP, 0, xpPerLevel);
 
         if (level >= maxLevel)
         {
-            // account already hit max level, fill the XP bar and show GraduationPanel
+            // fill the bar to 100% and jump straight into GraduationPanel
             xp = xpPerLevel;
 
             if (graduationPanel != null)
@@ -172,6 +183,11 @@ public class ARPetManager : MonoBehaviour
             if (careButtonsGroup != null)
             {
                 careButtonsGroup.SetActive(false);
+            }
+
+            if (moodText != null)
+            {
+                moodText.gameObject.SetActive(false);
             }
 
             if (instructionText != null)
@@ -196,21 +212,24 @@ public class ARPetManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Feeds the dog, places the bowl in front of him and awards feeding XP, skips during chew cooldown
+    /// Feeds the dog when hungry, spawns his bowl and gives feeding XP
     /// </summary>
     public void FeedDog()
     {
-        // Stops bathing, triggers the eat animation, places the bowl on the floor, plays feedback and adds XP
         if (dog == null || level >= maxLevel)
         {
-            // no dog spawned yet or already graduated
             return;
         }
 
         if (eatCooldown > 0f)
         {
-            // still chewing from the previous feed
             ShowFeedback(dogName + " is still chewing!");
+            return;
+        }
+
+        if (currentMood != DogMood.Hungry)
+        {
+            ShowMoodHint(DogMood.Hungry);
             return;
         }
 
@@ -224,7 +243,7 @@ public class ARPetManager : MonoBehaviour
             dog.animator.SetTrigger("doEat");
         }
 
-        // project the dog's forward vector onto the horizontal plane so the bowl spawns flat in front of him
+        // flatten the dog's forward vector onto the floor plane so the bowl spawns right in front of him
         if (foodBowlPrefab != null)
         {
             Vector3 flatForward = Vector3.ProjectOnPlane(dog.transform.forward, Vector3.up).normalized;
@@ -246,7 +265,7 @@ public class ARPetManager : MonoBehaviour
                 bowl.transform.SetPositionAndRotation(bowlPos, bowlRot);
             }
 
-            // restart the hide timer if he gets fed again before the last bowl hides
+            // restart the hide coroutine if a previous one is still running
             if (bowlTimer != null)
             {
                 StopCoroutine(bowlTimer);
@@ -255,7 +274,7 @@ public class ARPetManager : MonoBehaviour
             bowlTimer = StartCoroutine(HideBowlLater(bowlShowDuration));
         }
 
-        // hearts + bark
+        // bark + hearts
         if (dog.heartParticles != null)
         {
             dog.heartParticles.Play();
@@ -263,17 +282,22 @@ public class ARPetManager : MonoBehaviour
 
         PlaySound(dog.barkSound);
         AddXP(feedXP, "Yum!");
+        SatisfyMood();
     }
 
     /// <summary>
-    /// Triggered by DogBehaviour on collision or by chase logic when the dog reaches the ball
+    /// Playtime reaction when DogBehaviour hits a toy card or chase logic reaches the ball
     /// </summary>
     public void OnToyCardTouchedDog(Vector3 toyPos)
     {
-        // Stops other actions, faces the toy, plays hearts, bark and hops, then gives playtime XP
         if (dog == null || toyCooldown > 0f || level >= maxLevel)
         {
-            // no dog, still on playtime cooldown, or already graduated
+            return;
+        }
+
+        if (currentMood != DogMood.Bored)
+        {
+            ShowMoodHint(DogMood.Bored);
             return;
         }
 
@@ -289,7 +313,7 @@ public class ARPetManager : MonoBehaviour
         Vector3 flatTarget = new Vector3(toyPos.x, dog.transform.position.y, toyPos.z);
         dog.transform.LookAt(flatTarget);
 
-        // hearts + bark + hops
+        // hop in place + bark + hearts
         if (dog.heartParticles != null)
         {
             dog.heartParticles.Play();
@@ -298,8 +322,9 @@ public class ARPetManager : MonoBehaviour
         PlaySound(dog.barkSound);
         StartCoroutine(HopRoutine());
         AddXP(toyXP, "Playtime!");
+        SatisfyMood();
 
-        // editor test ball isn't driven by an AR marker, so hide it after a short delay
+        // editorToy is set by SpawnEditorToy, hide the test ball shortly after play since no AR marker tracks it
         if (editorToy)
         {
             StartCoroutine(HideEditorToyLater(1.5f));
@@ -307,21 +332,25 @@ public class ARPetManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Opens the swipe-to-pop bubble bath, or reminds the player of the remaining count mid-bath
+    /// Bath button entry point, starts bubble swiping when dirty or refreshes the count mid-bath
     /// </summary>
     public void StartBath()
     {
-        // Starts the shower animation and 3D bubbles, lays out UI bubbles, then shows the swipe prompt
         if (dog == null || level >= maxLevel)
         {
-            // no dog spawned yet or already graduated
             return;
         }
 
         if (bathing && bubbleRects.Count > 0)
         {
-            // already mid-bath, refresh the count instead of respawning popped bubbles
+            // already mid-bath, show remaining count instead of respawning popped bubbles
             UpdateBubbleText(false);
+            return;
+        }
+
+        if (currentMood != DogMood.Dirty)
+        {
+            ShowMoodHint(DogMood.Dirty);
             return;
         }
 
@@ -370,14 +399,14 @@ public class ARPetManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Saves the graduation pledge, resets cloud progress and returns to StartPanel
+    /// Graduation button handler, saves the pledge, clears the scene and returns to StartPanel
     /// </summary>
     public void SubmitPledgeAndRestart()
     {
-        // Cancels coroutines, saves the pledge, resets cloud and local state, then switches back to StartPanel
-        // stop running timers like bowl hide or hops before clearing the scene
+        // stop running timers like bowl hide, mood switch or hops before clearing the scene
         StopAllCoroutines();
         bowlTimer = null;
+        moodTimer = null;
         playing = false;
 
         if (pledgeInput != null && FirebaseManager.Instance != null)
@@ -408,7 +437,7 @@ public class ARPetManager : MonoBehaviour
         // AR Foundation fires this whenever tracked images are added, updated or removed
         if (FirebaseManager.Instance != null && !FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
-            // ignore scans while StartPanel is still covering the HUD
+            // ignore marker scans while StartPanel is still covering the HUD
             return;
         }
 
@@ -437,10 +466,10 @@ public class ARPetManager : MonoBehaviour
 
     private void UpdateImage(ARTrackedImage img)
     {
-        // Spawns the dog once from Brochure_Card, or updates the 3D toy and triggers awareness on Toy_Card
+        // Spawns the dog once from Brochure_Card, or tracks the 3D toy and triggers awareness on Toy_Card
         string cardName = img.referenceImage.name;
 
-        // TrackingState.Tracking means AR Foundation has an active live pose for this marker
+        // TrackingState Tracking means AR Foundation currently has a live pose for this marker
         if (cardName == "Brochure_Card" && img.trackingState == TrackingState.Tracking && !dogSpawned)
         {
             SpawnDog(img.transform.position);
@@ -448,13 +477,12 @@ public class ARPetManager : MonoBehaviour
 
         if ((cardName != "Toy_Card" && cardName != "Treat_Card") || toyPrefab == null)
         {
-            // not a toy card, or no toy prefab assigned
             return;
         }
 
         if (img.trackingState != TrackingState.Tracking)
         {
-            // tracking dropped to Limited or None, hide the toy until the card is tracked cleanly again
+            // tracking dropped to Limited or None, hide the toy until it tracks cleanly again
             HideToy();
             return;
         }
@@ -469,14 +497,21 @@ public class ARPetManager : MonoBehaviour
             toy.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
         }
 
-        // toyVisible tells UpdateMovement that a real AR toy card is active
+        // read by UpdateMovement to chase a real AR toy card
         toyVisible = true;
         editorToy = false;
 
-        // spottedToy is set here and cleared in HideToy so he only reacts the first time the card enters view
+        // set once per appearance and cleared in HideToy or NextMoodLater so he doesn't re-bark every frame
         if (dogSpawned && dog != null && !spottedToy && level < maxLevel)
         {
             spottedToy = true;
+
+            if (currentMood != DogMood.Bored)
+            {
+                ShowMoodHint(DogMood.Bored);
+                return;
+            }
+
             StopBath();
             HideBowl();
 
@@ -489,7 +524,7 @@ public class ARPetManager : MonoBehaviour
 
     private void SpawnDog(Vector3 spawnPos)
     {
-        // Spawns the dog unparented in world space, faces the camera, unlocks care buttons and logs the session
+        // Instantiates the dog in world space, turns him toward the camera, unlocks care buttons and sets Hungry
         dogSpawned = true;
         GameObject spawned = Instantiate(dogPrefab, spawnPos, Quaternion.identity);
         dog = spawned.GetComponent<DogBehaviour>();
@@ -507,10 +542,9 @@ public class ARPetManager : MonoBehaviour
                 careButtonsGroup.SetActive(true);
             }
 
-            if (instructionText != null)
-            {
-                instructionText.text = dogName + " is here! Walk, play with a toy, feed, or bathe to reach Level " + maxLevel + ".";
-            }
+            currentMood = DogMood.Hungry;
+            lastNeed = DogMood.Hungry;
+            UpdateMoodUI();
         }
 
         if (FirebaseManager.Instance != null)
@@ -523,7 +557,7 @@ public class ARPetManager : MonoBehaviour
 
     private void UpdateTimers()
     {
-        // bathing keeps the pill on screen so the remaining bubble count stays visible
+        // keep the feedback pill up while bathing so the bubble count stays readable
         if (feedbackTimer > 0f && !bathing)
         {
             feedbackTimer -= Time.deltaTime;
@@ -545,14 +579,12 @@ public class ARPetManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Space, W and T keyboard shortcuts for testing in the Editor without AR markers
+    /// Space, W and T shortcuts for testing in the Editor without AR markers
     /// </summary>
     private void CheckEditorKeys()
     {
-        // Reads the Input System keyboard once HUDPanel is open so interactions can be tested without a phone
         if (Keyboard.current == null || FirebaseManager.Instance == null || !FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
-            // no keyboard present or still on StartPanel
             return;
         }
 
@@ -570,7 +602,6 @@ public class ARPetManager : MonoBehaviour
 
         if (level >= maxLevel)
         {
-            // stop care shortcuts after graduation
             return;
         }
 
@@ -587,17 +618,21 @@ public class ARPetManager : MonoBehaviour
 
     private void SpawnEditorToy()
     {
-        // Projects camera axes onto the floor, flips left and right using toySide, then spawns the test ball
+        // Drops a test ball left or right of the editor camera on the dog's floor plane so he runs to it
         if (dog == null || Camera.main == null || playing || toyCooldown > 0f)
         {
-            // skip if no dog, no camera, mid-hop or still on toy cooldown
+            return;
+        }
+
+        if (currentMood != DogMood.Bored)
+        {
+            ShowMoodHint(DogMood.Bored);
             return;
         }
 
         StopBath();
         HideBowl();
 
-        // flatten camera forward and right onto the floor so the ball stays level with the dog
         Transform cam = Camera.main.transform;
         Vector3 flatForward = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
         Vector3 flatRight = Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized;
@@ -615,7 +650,7 @@ public class ARPetManager : MonoBehaviour
         Vector3 toyPos = cam.position + flatForward * 2.1f + flatRight * (toySide * 0.9f);
         toyPos.y = dog.transform.position.y + 0.08f;
 
-        // if he is already near that side, swap toySide right away so he has distance to run
+        // swap toySide if he is already close to that spot so he has room to run across
         Vector3 flatToy = new Vector3(toyPos.x, dog.transform.position.y, toyPos.z);
         if (Vector3.Distance(dog.transform.position, flatToy) < 0.9f)
         {
@@ -644,7 +679,6 @@ public class ARPetManager : MonoBehaviour
             toy.transform.position = toyPos;
         }
 
-        // editorToy tells UpdateMovement to chase this ball and OnToyCardTouchedDog to hide it after play
         editorToy = true;
         spottedToy = true;
 
@@ -656,9 +690,10 @@ public class ARPetManager : MonoBehaviour
 
     private void UpdateMovement()
     {
-        // Chases the active toy ball first, otherwise follows the camera when the player moves away
-        // toyVisible is set by AR tracking and editorToy by the T key, both pause while bathing, eating or hopping
-        bool shouldChaseToy = (toyVisible || editorToy)
+        // Chases the active toy ball when bored, otherwise follows the camera when the player moves away
+        // pauses chasing while bathing, eating or hopping
+        bool shouldChaseToy = currentMood == DogMood.Bored
+            && (toyVisible || editorToy)
             && toy != null
             && toy.activeInHierarchy
             && toyCooldown <= 0f
@@ -691,13 +726,12 @@ public class ARPetManager : MonoBehaviour
 
         if (Camera.main == null)
         {
-            // no active camera to follow
             return;
         }
 
         if (bathing || eating || playing)
         {
-            // stay planted while another action animation is running
+            // stay planted while another action is active
             if (dog.animator != null)
             {
                 dog.animator.SetBool("isWalking", false);
@@ -720,7 +754,7 @@ public class ARPetManager : MonoBehaviour
             dog.transform.LookAt(flatCamPos);
             dog.transform.position = Vector3.MoveTowards(dog.transform.position, flatCamPos, 0.8f * Time.deltaTime);
 
-            // award walk XP at a steady interval while he trots after the player
+            // give walk XP on a steady interval while he trots after the player
             walkTimer += Time.deltaTime;
             if (walkTimer >= 2.5f)
             {
@@ -739,7 +773,7 @@ public class ARPetManager : MonoBehaviour
 
     private void UpdateBath()
     {
-        // Floats the UI bubbles, reads touch or pointer drag, and pops whichever bubble the swipe hits
+        // Floats the UI bubbles, reads touch or pointer drag and pops whichever bubble the swipe hits
         // sine and cosine bobbing around each bubble's starting anchoredPosition
         for (int i = 0; i < bubbleRects.Count; i++)
         {
@@ -751,7 +785,7 @@ public class ARPetManager : MonoBehaviour
             }
         }
 
-        // read mobile Touchscreen first, then fall back to Pointer so mouse drag works in the Editor
+        // check Touchscreen first for mobile, then fall back to Pointer so mouse drag works in the Editor
         bool pressing = false;
         Vector2 screenPos = Vector2.zero;
         float moveDelta = 0f;
@@ -771,7 +805,6 @@ public class ARPetManager : MonoBehaviour
 
         if (!pressing)
         {
-            // nothing pressed this frame
             return;
         }
 
@@ -789,6 +822,7 @@ public class ARPetManager : MonoBehaviour
 
                 PlaySound(dog.barkSound);
                 AddXP(bathXP, "Squeaky clean!");
+                SatisfyMood();
             }
 
             return;
@@ -796,14 +830,13 @@ public class ARPetManager : MonoBehaviour
 
         if (moveDelta < 1.0f)
         {
-            // ignore stationary holds so only an actual swipe pops bubbles
             return;
         }
 
-        // ScreenSpaceOverlay canvases take null for the camera argument in RectangleContainsScreenPoint
+        // ScreenSpaceOverlay canvases take null for the camera parameter in RectangleContainsScreenPoint
         Camera uiCam = uiCanvas != null && uiCanvas.renderMode != RenderMode.ScreenSpaceOverlay ? uiCanvas.worldCamera : null;
 
-        // loop backwards so removing a popped bubble doesn't shift the remaining indexes
+        // walk backwards so RemoveAt doesn't shift indexes we haven't checked yet
         for (int i = bubbleRects.Count - 1; i >= 0; i--)
         {
             RectTransform rect = bubbleRects[i];
@@ -835,6 +868,7 @@ public class ARPetManager : MonoBehaviour
 
                 PlaySound(dog.barkSound);
                 AddXP(bathXP, "Squeaky clean!");
+                SatisfyMood();
             }
         }
     }
@@ -844,7 +878,6 @@ public class ARPetManager : MonoBehaviour
     /// </summary>
     private void SpawnBubbles()
     {
-        // Destroys old bubbles, works out usable screen bounds, shuffles a grid and spawns one bubble per cell
         for (int i = 0; i < bubbleRects.Count; i++)
         {
             if (bubbleRects[i] != null)
@@ -859,7 +892,7 @@ public class ARPetManager : MonoBehaviour
 
         if (bubbleArea == null || bubbleUIPrefab == null)
         {
-            // UI bubble references aren't assigned, UpdateBath will use the swipe fallback
+            // UI bubble slots aren't assigned, UpdateBath will use the swipe fallback
             return;
         }
 
@@ -870,12 +903,12 @@ public class ARPetManager : MonoBehaviour
             uiCanvas = bubbleArea.GetComponentInParent<Canvas>();
         }
 
-        // force a Unity layout pass before reading rect width and height on the first bath
+        // force a Unity layout pass before reading rect dimensions on the first bath
         Canvas.ForceUpdateCanvases();
 
         RectTransform canvasRect = uiCanvas != null ? uiCanvas.GetComponent<RectTransform>() : null;
 
-        // use bubbleArea if it's sized big enough, otherwise fall back to a middle band of the canvas
+        // use bubbleArea if it's at least 400x400, otherwise fall back to a middle band of the canvas
         float usableW = 750f;
         float usableH = 900f;
         float centerOffsetY = 0f;
@@ -903,7 +936,7 @@ public class ARPetManager : MonoBehaviour
             cellIndices.Add(c);
         }
 
-        // shuffle the grid cells so each bath gets a different layout
+        // shuffle grid cells so each bath gets a different layout
         for (int i = cellIndices.Count - 1; i > 0; i--)
         {
             int swap = Random.Range(0, i + 1);
@@ -915,7 +948,7 @@ public class ARPetManager : MonoBehaviour
         float cellW = usableW / cols;
         float cellH = usableH / rows;
 
-        // spawn one bubble per cell with a small random offset and scale
+        // place one bubble per cell with a small random offset and scale
         for (int i = 0; i < count; i++)
         {
             GameObject bubbleObj = Instantiate(bubbleUIPrefab, bubbleArea);
@@ -972,7 +1005,7 @@ public class ARPetManager : MonoBehaviour
         if (popped)
         {
             string msg = left == 1
-                ? "Pop! 1 bubble left! Almost done!"
+                ? "Pop! 1 bubble left - almost done!"
                 : "Pop! " + left + " / " + bubblesToPop + " bubbles left!";
             ShowFeedback(msg);
         }
@@ -982,12 +1015,105 @@ public class ARPetManager : MonoBehaviour
         }
     }
 
-    private void AddXP(int baseAmount, string actionLabel)
+    private void UpdateMoodUI()
     {
-        // Applies any active 2X boost, carries leftover XP across level-ups, checks graduation, then saves and updates the HUD
+        if (moodText != null)
+        {
+            moodText.gameObject.SetActive(true);
+            moodText.text = "Mood: " + currentMood.ToString();
+        }
+
+        if (instructionText == null)
+        {
+            return;
+        }
+
+        switch (currentMood)
+        {
+            case DogMood.Hungry:
+                instructionText.text = dogName + " is hungry! Tap Feed to give him a meal.";
+                break;
+            case DogMood.Dirty:
+                instructionText.text = dogName + " feels dirty! Tap Bathe to scrub him clean.";
+                break;
+            case DogMood.Bored:
+                instructionText.text = dogName + " is bored! Show the Toy Card to play.";
+                break;
+            default:
+                instructionText.text = dogName + " is happy! Wait a moment for his next need.";
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Writes a hint to instructionText when the player tries the wrong care action
+    /// </summary>
+    /// <param name="attempted">mood the player tried to satisfy</param>
+    private void ShowMoodHint(DogMood attempted)
+    {
+        if (instructionText == null)
+        {
+            return;
+        }
+
+        if (currentMood == DogMood.Happy)
+        {
+            instructionText.text = dogName + " is happy right now - give him a moment!";
+            return;
+        }
+
+        string needHint = "";
+        switch (currentMood)
+        {
+            case DogMood.Hungry:
+                needHint = "he's hungry! Tap Feed.";
+                break;
+            case DogMood.Dirty:
+                needHint = "he needs a bath! Tap Bathe.";
+                break;
+            default:
+                needHint = "he's bored! Show the Toy Card.";
+                break;
+        }
+
+        switch (attempted)
+        {
+            case DogMood.Hungry:
+                instructionText.text = dogName + " isn't hungry right now - " + needHint;
+                break;
+            case DogMood.Dirty:
+                instructionText.text = dogName + " isn't dirty right now - " + needHint;
+                break;
+            default:
+                instructionText.text = dogName + " doesn't want to play right now - " + needHint;
+                break;
+        }
+    }
+
+    private void SatisfyMood()
+    {
+        // Switches the dog to Happy after a care need is met, then starts NextMoodLater for the next need
         if (level >= maxLevel)
         {
-            // already graduated
+            return;
+        }
+
+        currentMood = DogMood.Happy;
+        UpdateMoodUI();
+
+        if (moodTimer != null)
+        {
+            StopCoroutine(moodTimer);
+        }
+
+        moodTimer = StartCoroutine(NextMoodLater(3.0f));
+    }
+
+    private void AddXP(int baseAmount, string actionLabel)
+    {
+        // Applies any active 2X boost, carries leftover XP across level-ups, checks graduation, then saves and refreshes the HUD
+        if (level >= maxLevel)
+        {
             return;
         }
 
@@ -998,7 +1124,7 @@ public class ARPetManager : MonoBehaviour
         string boostTag = multiplier == 2 ? " (2X)" : "";
         ShowFeedback(actionLabel + " +" + gained + " XP" + boostTag);
 
-        // while loop carries extra XP into the next level if a single action overflows xpPerLevel
+        // while loop carries extra XP into the next level if one action overflows xpPerLevel
         bool leveledUp = false;
         while (xp >= xpPerLevel && level < maxLevel)
         {
@@ -1018,10 +1144,15 @@ public class ARPetManager : MonoBehaviour
 
             if (level >= maxLevel)
             {
-                // max level reached, stop active actions and open GraduationPanel
                 xp = xpPerLevel;
                 StopBath();
                 HideBowl();
+
+                if (moodTimer != null)
+                {
+                    StopCoroutine(moodTimer);
+                    moodTimer = null;
+                }
 
                 if (dog != null && dog.animator != null)
                 {
@@ -1036,6 +1167,11 @@ public class ARPetManager : MonoBehaviour
                 if (careButtonsGroup != null)
                 {
                     careButtonsGroup.SetActive(false);
+                }
+
+                if (moodText != null)
+                {
+                    moodText.gameObject.SetActive(false);
                 }
 
                 if (instructionText != null)
@@ -1055,7 +1191,7 @@ public class ARPetManager : MonoBehaviour
 
     private void StopBath()
     {
-        // Ends bathing, destroys UI bubbles, stops the shower animation and particles, then restores the instruction card
+        // Ends bathing, destroys UI bubbles, stops shower FX and restores the mood prompt
         bool wasBathing = bathing;
         bathing = false;
 
@@ -1094,9 +1230,9 @@ public class ARPetManager : MonoBehaviour
             }
         }
 
-        if (wasBathing && dogSpawned && level < maxLevel && instructionText != null)
+        if (wasBathing && dogSpawned && level < maxLevel)
         {
-            instructionText.text = dogName + " is here! Walk, play with a toy, feed, or bathe to reach Level " + maxLevel + ".";
+            UpdateMoodUI();
         }
     }
 
@@ -1156,7 +1292,7 @@ public class ARPetManager : MonoBehaviour
 
     private void ResetGame()
     {
-        // Resets all session flags, cooldowns, XP and HUD panels back to the starting scan prompt
+        // Clears session flags, cooldowns, mood, XP and HUD panels back to the starting scan prompt
         dogSpawned = false;
         spottedToy = false;
         toyVisible = false;
@@ -1167,6 +1303,14 @@ public class ARPetManager : MonoBehaviour
         eatCooldown = 0f;
         level = 1;
         xp = 0;
+        currentMood = DogMood.Hungry;
+        lastNeed = DogMood.Hungry;
+
+        if (moodTimer != null)
+        {
+            StopCoroutine(moodTimer);
+            moodTimer = null;
+        }
 
         StopBath();
         HideBowl();
@@ -1186,12 +1330,58 @@ public class ARPetManager : MonoBehaviour
             feedbackPill.SetActive(false);
         }
 
+        if (moodText != null)
+        {
+            moodText.gameObject.SetActive(false);
+        }
+
         if (instructionText != null)
         {
             instructionText.text = "Place the Dog House Brochure on the floor and scan it to meet " + dogName + "!";
         }
 
         UpdateHUD();
+    }
+
+    private IEnumerator NextMoodLater(float delay)
+    {
+        // Waits during Happy, then rolls a new need that differs from lastNeed
+        yield return new WaitForSeconds(delay);
+        moodTimer = null;
+
+        if (!dogSpawned || dog == null || level >= maxLevel)
+        {
+            yield break;
+        }
+
+        DogMood nextMood = lastNeed;
+        while (nextMood == lastNeed)
+        {
+            int roll = Random.Range(0, 3);
+            switch (roll)
+            {
+                case 0:
+                    nextMood = DogMood.Hungry;
+                    break;
+                case 1:
+                    nextMood = DogMood.Dirty;
+                    break;
+                default:
+                    nextMood = DogMood.Bored;
+                    break;
+            }
+        }
+
+        currentMood = nextMood;
+        lastNeed = nextMood;
+
+        // clear spottedToy so an already-visible AR toy card triggers awareness right away
+        if (currentMood == DogMood.Bored)
+        {
+            spottedToy = false;
+        }
+
+        UpdateMoodUI();
     }
 
     private IEnumerator HideBowlLater(float delay)
@@ -1204,7 +1394,7 @@ public class ARPetManager : MonoBehaviour
     {
         yield return new WaitForSeconds(delay);
 
-        // only hide if a real AR toy card hasn't taken over since
+        // only hide if a real AR card hasn't taken over since
         if (!toyVisible && editorToy)
         {
             editorToy = false;
@@ -1219,7 +1409,7 @@ public class ARPetManager : MonoBehaviour
 
     private IEnumerator HopRoutine()
     {
-        // Moves the dog up and down twice using abs(sin) across the duration, then snaps back to floorY
+        // Lifts the dog through two abs(sin) hops over the duration, then snaps back to floorY
         if (dog == null)
         {
             yield break;
@@ -1234,7 +1424,7 @@ public class ARPetManager : MonoBehaviour
         while (elapsed < duration && dog != null)
         {
             elapsed += Time.deltaTime;
-            // two half-sine arcs give two hops peaking at 0.14m above floorY
+            // two half-sine arcs give two short hops above floorY
             float hop = Mathf.Abs(Mathf.Sin((elapsed / duration) * Mathf.PI * 2f)) * 0.14f;
             Vector3 pos = dog.transform.position;
             dog.transform.position = new Vector3(pos.x, floorY + hop, pos.z);

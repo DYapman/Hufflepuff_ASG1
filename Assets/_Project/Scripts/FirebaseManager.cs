@@ -54,12 +54,12 @@ public class FirebaseManager : MonoBehaviour
 
     private void Start()
     {
-        // Runs once on startup to verify Firebase dependencies and attach live database listeners
+        // Runs once on startup to check Firebase dependencies and hook up live database listeners
         SetStatus("Connecting...", false);
 
         FirebaseApp.CheckAndFixDependenciesAsync().ContinueWithOnMainThread(task =>
         {
-            // runs once the async check finishes, back on Unity's main thread so UI is safe to touch
+            // ContinueWithOnMainThread runs this once the async call finishes, back on Unity's main thread so UI is safe to touch
             if (task.Result == DependencyStatus.Available)
             {
                 auth = FirebaseAuth.DefaultInstance;
@@ -68,13 +68,12 @@ public class FirebaseManager : MonoBehaviour
 
                 SetStatus("Sign in to save your pup's progress", false);
 
-                // live listeners for the adopter counter and the web dashboard 2X XP toggle
+                // ValueChanged fires whenever these paths change in Realtime Database
                 db.Child("dogs/" + dogDbKey + "/selectedCount").ValueChanged += OnSelectedCountChanged;
                 db.Child("dogs/" + dogDbKey + "/doubleXP").ValueChanged += OnDoubleXPChanged;
             }
             else
             {
-                // Firebase isn't available on this device, tell the player to use guest mode
                 SetStatus("Offline! Play as guest!", true);
             }
         });
@@ -82,8 +81,8 @@ public class FirebaseManager : MonoBehaviour
 
     private void Update()
     {
-        // Runs every frame, Firebase fires ValueChanged off the main thread and UI can only be touched on it
-        // so OnSelectedCountChanged and OnDoubleXPChanged set these flags and Update does the actual refresh
+        // Runs every frame, OnSelectedCountChanged and OnDoubleXPChanged set these flags
+        // and this is where the UI actually gets refreshed
         if (updateAdoptersText)
         {
             updateAdoptersText = false;
@@ -107,14 +106,13 @@ public class FirebaseManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Signs in an email account then loads saved progress, falls back offline if Firebase isn't ready
+    /// Email sign-in button, falls back offline if Firebase isn't ready
     /// </summary>
     public void LoginWithEmail()
     {
-        // Checks Firebase readiness and inputs, signs in asynchronously, then loads the player's save
         if (!ready)
         {
-            // database never finished connecting, continue offline instead of blocking play
+            // Firebase never finished connecting
             EnterOffline("Database unreachable - continuing in Offline Mode.");
             return;
         }
@@ -124,7 +122,6 @@ public class FirebaseManager : MonoBehaviour
 
         if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
         {
-            // stop before calling Firebase if either box is blank
             SetStatus("Please enter your email and password.", true);
             return;
         }
@@ -133,7 +130,6 @@ public class FirebaseManager : MonoBehaviour
 
         auth.SignInWithEmailAndPasswordAsync(email, pass).ContinueWithOnMainThread(task =>
         {
-            // runs back on the main thread when sign-in completes
             if (task.IsFaulted || task.IsCanceled)
             {
                 string msg = GetAuthError(task.Exception, "Invalid email or password. Please check and try again.");
@@ -141,20 +137,18 @@ public class FirebaseManager : MonoBehaviour
                 return;
             }
 
-            // signed in, now fetch this account's saved level and XP before opening the HUD
+            // signed in, now fetch the saved level and XP before opening the HUD
             LoadUserProgress();
         });
     }
 
     /// <summary>
-    /// Creates a new email account and seeds a fresh save, falls back offline if Firebase isn't ready
+    /// New account signup, seeds a Level 1 save and falls back offline if needed
     /// </summary>
     public void RegisterWithEmail()
     {
-        // Validates the form, creates the Firebase auth account, seeds a Level 1 save, then opens the HUD
         if (!ready)
         {
-            // database isn't ready, drop into offline mode
             EnterOffline("Database unreachable. Continuing in Offline Mode.");
             return;
         }
@@ -164,14 +158,13 @@ public class FirebaseManager : MonoBehaviour
 
         if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
         {
-            // block empty submits
             SetStatus("Please enter an email and password to register.", true);
             return;
         }
 
         if (pass.Length < 6)
         {
-            // Firebase email auth requires at least 6 characters
+            // Firebase email auth requires passwords of at least 6 characters
             SetStatus("Password must be at least 6 characters long.", true);
             return;
         }
@@ -180,7 +173,6 @@ public class FirebaseManager : MonoBehaviour
 
         auth.CreateUserWithEmailAndPasswordAsync(email, pass).ContinueWithOnMainThread(task =>
         {
-            // runs back on the main thread when account creation finishes
             if (task.IsFaulted || task.IsCanceled)
             {
                 string msg = GetAuthError(task.Exception, "Could not create account. Check your email or try Play as guest.");
@@ -188,21 +180,20 @@ public class FirebaseManager : MonoBehaviour
                 return;
             }
 
-            // seed the new player's save record first, then open the game at Level 1 with 0 XP
+            // create the new player's save record first, then open the game at level 1 with 0 XP
             SaveUserProgress(1, 0);
             EnterOnline(1, 0, false);
         });
     }
 
     /// <summary>
-    /// Anonymous sign-in with automatic offline fallback if disconnected
+    /// Anonymous sign-in with automatic offline fallback
     /// </summary>
     public void PlayAsGuest()
     {
-        // Checks connectivity first, then signs in anonymously or falls back to offline mode
         if (!ready || Application.internetReachability == NetworkReachability.NotReachable)
         {
-            // no Firebase or no network, skip auth and start offline
+            // skip auth when Firebase isn't ready or the device has no network
             EnterOffline("No internet detected. Playing in Offline Mode");
             return;
         }
@@ -211,10 +202,8 @@ public class FirebaseManager : MonoBehaviour
 
         auth.SignInAnonymouslyAsync().ContinueWithOnMainThread(task =>
         {
-            // runs back on the main thread once anonymous auth completes
             if (task.IsFaulted || task.IsCanceled)
             {
-                // anonymous auth failed, still let the player enter offline
                 EnterOffline("Auth unavailable. Offline Mode");
                 return;
             }
@@ -224,14 +213,13 @@ public class FirebaseManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Per-account save called by ARPetManager on XP updates and restarts, skips guests
+    /// Writes level and XP under the signed-in user, skips guests
     /// </summary>
     public void SaveUserProgress(int level, int xp)
     {
-        // Packs the signed-in account's level and XP into a dictionary and writes it under users/<uid>
         if (!HasSignedInUser() || auth.CurrentUser.IsAnonymous)
         {
-            // no signed-in user, or guest session which is never saved to the database
+            // guest sessions are never saved to the database
             return;
         }
 
@@ -243,7 +231,7 @@ public class FirebaseManager : MonoBehaviour
         userData["dogKey"] = dogDbKey;
         userData["dogLevel"] = level;
         userData["currentXP"] = xp;
-        // ServerValue.Timestamp tells Firebase to fill in its own server time
+        // ServerValue Timestamp tells Firebase to stamp its own server time on write
         userData["lastPlayed"] = ServerValue.Timestamp;
 
         db.Child("users").Child(uid).SetValueAsync(userData).ContinueWithOnMainThread(task =>
@@ -256,13 +244,13 @@ public class FirebaseManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Global adopter counter bump called by ARPetManager when the dog spawns
+    /// Called by ARPetManager when the dog spawns to bump the adopter count
     /// </summary>
     public void AddGlobalSelection()
     {
         if (!HasSignedInUser())
         {
-            // offline or not signed in
+            // no signed-in user yet or running offline
             return;
         }
 
@@ -270,13 +258,12 @@ public class FirebaseManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Updates the shared dog level in Firebase when ARPetManager levels up
+    /// Pushes the latest level to the shared dog record after a level-up
     /// </summary>
     public void SaveDogLevel(int newLevel)
     {
         if (!HasSignedInUser())
         {
-            // offline or not signed in
             return;
         }
 
@@ -284,14 +271,12 @@ public class FirebaseManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Pushes a graduation pledge to Firebase, uses a default cheering line if blank
+    /// Stores a graduation pledge under pledges, uses a default line if blank
     /// </summary>
     public void SavePledge(string pledgeMessage)
     {
-        // Generates a unique key under pledges and writes the pledge record
         if (!HasSignedInUser())
         {
-            // offline or not signed in
             return;
         }
 
@@ -299,7 +284,7 @@ public class FirebaseManager : MonoBehaviour
             ? pledgeMessage.Trim()
             : "Wonderful dog game!";
 
-        // Push generates a unique key so each pledge gets its own entry
+        // Push generates a unique key so each pledge gets its own child node
         string key = db.Child("pledges").Push().Key;
         string userEmail = !string.IsNullOrEmpty(auth.CurrentUser.Email) ? auth.CurrentUser.Email : "Guest Adopter";
 
@@ -314,23 +299,23 @@ public class FirebaseManager : MonoBehaviour
 
     private void OnSelectedCountChanged(object sender, ValueChangedEventArgs args)
     {
-        // Firebase fires this off the main thread, parse the new count and set the flag Update reads
+        // Reads the updated adopter count and raises the flag Update checks
         if (args.DatabaseError != null || args.Snapshot == null || args.Snapshot.Value == null)
         {
-            // ignore failed reads or missing database nodes
+            // skip failed reads or missing database nodes
             return;
         }
 
+        // TryParse leaves the out variable at 0 if the stored value isn't a valid number
         int.TryParse(args.Snapshot.Value.ToString(), out selectedCount);
         updateAdoptersText = true;
     }
 
     private void OnDoubleXPChanged(object sender, ValueChangedEventArgs args)
     {
-        // Firebase fires this off the main thread, store the boost flag and signal Update to show the banner
+        // Reads the dashboard 2X boost toggle and raises the flag Update checks
         if (args.DatabaseError != null || args.Snapshot == null || args.Snapshot.Value == null)
         {
-            // ignore failed reads or missing database nodes
             return;
         }
 
@@ -340,10 +325,9 @@ public class FirebaseManager : MonoBehaviour
 
     private void LoadUserProgress()
     {
-        // Reads users/<uid> once, parses saved level and XP, then switches to HUDPanel
+        // Fetches users/<uid> once, parses saved level and XP, then switches to HUDPanel
         if (!HasSignedInUser())
         {
-            // no signed-in user available, open at Level 1
             EnterOnline(1, 0, false);
             return;
         }
@@ -353,7 +337,6 @@ public class FirebaseManager : MonoBehaviour
 
         db.Child("users").Child(uid).GetValueAsync().ContinueWithOnMainThread(task =>
         {
-            // runs back on the main thread with the database snapshot
             int savedLevel = 1;
             int savedXP = 0;
             bool foundSave = false;
@@ -375,7 +358,7 @@ public class FirebaseManager : MonoBehaviour
                     int.TryParse(task.Result.Child("currentXP").Value.ToString(), out savedXP);
                 }
 
-                // guard against out-of-range numbers stored in the database
+                // a failed TryParse sets savedLevel to 0, so keep it at 1 or above
                 if (savedLevel < 1)
                 {
                     savedLevel = 1;
@@ -387,7 +370,7 @@ public class FirebaseManager : MonoBehaviour
                 }
             }
 
-            // only show the welcome back banner if they already gained some XP or levels
+            // skip the welcome back banner if they're still at level 1 with 0 XP
             bool returning = foundSave && (savedLevel > 1 || savedXP > 0);
             EnterOnline(savedLevel, savedXP, returning);
         });
@@ -398,13 +381,12 @@ public class FirebaseManager : MonoBehaviour
     /// </summary>
     private string GetAuthError(AggregateException exception, string fallback)
     {
-        // Unwraps the Task's AggregateException and maps Firebase's AuthError code to a status string
         if (exception == null)
         {
-            // no exception attached to the task
             return fallback;
         }
 
+        // GetBaseException unwraps the Task's AggregateException to reach the underlying error
         FirebaseException fbEx = exception.GetBaseException() as FirebaseException;
         if (fbEx == null)
         {
@@ -452,7 +434,7 @@ public class FirebaseManager : MonoBehaviour
 
     private void EnterOnline(int savedLevel, int savedXP, bool returning)
     {
-        // Resets the login status text, switches panels, then hands loaded stats to ARPetManager
+        // Resets the login status text, swaps panels and passes loaded stats to ARPetManager
         SetStatus("Sign in to save your pup's progress", false);
         startPanel.SetActive(false);
         hudPanel.SetActive(true);
@@ -465,7 +447,7 @@ public class FirebaseManager : MonoBehaviour
 
     private void EnterOffline(string reason)
     {
-        // Opens the HUD at Level 1 without Firebase and shows the offline banner
+        // Opens HUDPanel at level 1 without Firebase and shows the offline banner
         SetStatus(reason, false);
         startPanel.SetActive(false);
         hudPanel.SetActive(true);
