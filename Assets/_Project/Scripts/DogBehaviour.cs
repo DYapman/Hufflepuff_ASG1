@@ -1,5 +1,8 @@
 using UnityEngine;
 
+/// <summary>
+/// Holds references to Hufflepuff's components and detects toy card collisions.
+/// </summary>
 public class DogBehaviour : MonoBehaviour
 {
     [Header("Dog Parts")]
@@ -10,12 +13,20 @@ public class DogBehaviour : MonoBehaviour
     public AudioClip barkSound;
     public AudioClip levelUpSound;
 
-    // Runs when the physical Toy Card touches Hufflepuff
+    /// <summary>
+    /// Runs when another trigger collider touches Hufflepuff.
+    /// </summary>
+    
     private void OnTriggerEnter(Collider other)
     {
-        if ((other.CompareTag("Toy") || other.CompareTag("Treat")) && ARPetManager.Instance != null)
+        // Check if the object touching Hufflepuff is the toy or treat card
+        if (other.CompareTag("Toy") || other.CompareTag("Treat"))
         {
-            ARPetManager.Instance.OnToyCardTouchedDog(other.transform.position);
+            // Tell the pet script so Hufflepuff plays with the toy
+            if (ARPetManager.Instance != null)
+            {
+                ARPetManager.Instance.OnToyCardTouchedDog(other.transform.position);
+            }
         }
     }
 }

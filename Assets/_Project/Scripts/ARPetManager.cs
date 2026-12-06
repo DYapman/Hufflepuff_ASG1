@@ -7,6 +7,9 @@ using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.ARSubsystems;
 using TMPro;
 
+/// <summary>
+/// Controls AR image tracking, pet care interactions, bubble swiping, and XP progression.
+/// </summary>
 public class ARPetManager : MonoBehaviour
 {
     public static ARPetManager Instance;
@@ -20,862 +23,1070 @@ public class ARPetManager : MonoBehaviour
     [Header("3D Prefabs")]
     public GameObject dogPrefab;
     public GameObject toyPrefab;
-    public GameObject foodBowlPrefab;          // Drag your textured FoodBowlPrefab here
+    public GameObject foodBowlPrefab;
 
     [Header("Food Bowl Settings (Tweak Position Here!)")]
-    public float bowlForwardOffset = 0.45f;    // Distance in front of Hufflepuff's chest/mouth
-    public float bowlHeightOffset = 0.0f;      // Raise/lower slightly if bowl sinks into floor
-    public float bowlShowDuration = 2.8f;      // How long the bowl stays while he eats
+    public float bowlForwardOffset = 0.45f;
+    public float bowlHeightOffset = 0.0f;
+    public float bowlShowDuration = 2.8f;
 
     [Header("Leveling & Pacing (Tweak Anytime in Inspector!)")]
-    public int maxLevel = 5;                   // Change to 10 if you want a longer goal
-    public int xpPerLevel = 60;                // Higher = slower leveling
+    public int maxLevel = 5;
+    public int xpPerLevel = 60;
     public int feedXP = 10;
     public int bathXP = 15;
     public int toyXP = 15;
     public int walkXP = 5;
-    public float feedCooldown = 2.8f;          // Wait for chewing animation before next feed
+    public float feedCooldown = 2.8f;
 
     [Header("Toy Chase Settings")]
-    public float toyChaseSpeed = 1.0f;         // How fast Hufflepuff runs to the ball
-    public float toyReachDistance = 0.35f;     // How close he gets before playing
+    public float toyChaseSpeed = 1.0f;
+    public float toyReachDistance = 0.35f;
 
     [Header("HUDPanel UI")]
-    public TextMeshProUGUI levelText;          // e.g. "Level 1"
-    public TextMeshProUGUI xpText;             // e.g. "15 / 60 XP"
+    public TextMeshProUGUI levelText;
+    public TextMeshProUGUI xpText;
     public Slider xpSlider;
     public TextMeshProUGUI instructionText;
-    public GameObject feedbackPill;            // The coral pill object
-    public TextMeshProUGUI feedbackText;       // Text inside the coral pill
-    public GameObject careButtonsGroup;        // The bottom cream Care card
+    public GameObject feedbackPill;
+    public TextMeshProUGUI feedbackText;
+    public GameObject careButtonsGroup;
 
     [Header("Bath Swipe Bubbles UI")]
-    public RectTransform bubbleArea;           // Empty box inside HUDPanel
-    public GameObject bubbleUIPrefab;          // UI Image prefab with your bubble sprite
-    public TextMeshProUGUI bubbleCountText;    // Optional dedicated counter (can leave empty!)
-    public int bubblesToPop = 6;               // How many bubbles to swipe off
-    public AudioClip bubblePopSound;           // Optional pop sound
+    public RectTransform bubbleArea;
+    public GameObject bubbleUIPrefab;
+    public TextMeshProUGUI bubbleCountText;
+    public int bubblesToPop = 6;
+    public AudioClip bubblePopSound;
 
     [Header("GraduationPanel UI")]
     public GameObject graduationPanel;
     public TMP_InputField pledgeInput;
 
-    private DogBehaviour activeDog;
-    private GameObject activeToy;
-    private GameObject activeFoodBowl;
+    private DogBehaviour dog;
+    private GameObject toy;
+    private GameObject bowl;
 
-    private bool hasSpawnedDog = false;
-    private bool hasSpottedToy = false;
-    private bool isToyVisible = false;         // True when real AR Toy_Card is tracked
-    private bool isEditorToyActive = false;    // True when ball is spawned via 'T' key in Editor
-    private bool isPlayingWithToy = false;
-    private bool isEating = false;             // Keeps Hufflepuff standing at his bowl while eating
-    private float toyPlayCooldown = 0f;
-    private float feedCooldownTimer = 0f;
-    private float editorToySide = 1f;          // Alternates left/right in Editor so he runs across
+    private bool dogSpawned = false;
+    private bool spottedToy = false;
+    private bool toyVisible = false;
+    private bool editorToy = false;
+    private bool playing = false;
+    private bool eating = false;
+    private bool bathing = false;
 
-    private Coroutine hideBowlCoroutine;
-
-    private int dogLevel = 1;
-    private int currentXP = 0;
-    private bool isBathing = false;
+    private float toyCooldown = 0f;
+    private float eatCooldown = 0f;
+    private float toySide = 1f;
     private float walkTimer = 0f;
-    private float feedbackHideTimer = 0f;
+    private float feedbackTimer = 0f;
+    private int level = 1;
+    private int xp = 0;
 
-    private class ActiveBubble
-    {
-        public RectTransform rect;
-        public Vector2 basePos;
-        public float phase;
-    }
+    /// <summary>
+    /// Tracks the active bowl hide timer so repeated feeds restart it cleanly.
+    /// </summary>
+    private Coroutine bowlTimer;
 
-    private readonly List<ActiveBubble> activeBubbles = new List<ActiveBubble>();
-    private Canvas parentCanvas;
+    private List<RectTransform> bubbleRects = new List<RectTransform>();
+    private List<Vector2> bubblePositions = new List<Vector2>();
+    private List<float> bubblePhases = new List<float>();
+    private Canvas uiCanvas;
 
+    /// <summary>
+    /// Stores the shared instance of this script when the scene loads.
+    /// </summary>
     private void Awake()
     {
+        // Save a reference to this script so FirebaseManager and DogBehaviour can reach it
         Instance = this;
     }
 
+    /// <summary>
+    /// Subscribes to tracked image events when this object is enabled.
+    /// </summary>
     private void OnEnable()
     {
+        // Start listening for scanned AR images
         if (trackedImageManager != null)
+        {
             trackedImageManager.trackablesChanged.AddListener(OnImagesChanged);
+        }
     }
 
+    /// <summary>
+    /// Unsubscribes from tracked image events when this object is disabled.
+    /// </summary>
     private void OnDisable()
     {
+        // Stop listening when disabled so no stray event listener stays attached
         if (trackedImageManager != null)
+        {
             trackedImageManager.trackablesChanged.RemoveListener(OnImagesChanged);
+        }
     }
 
+    /// <summary>
+    /// Caches the parent canvas and resets the UI to the starting state.
+    /// </summary>
     private void Start()
     {
+        // Grab the parent canvas so we can measure screen bounds for the bath bubbles
         if (bubbleArea != null)
-            parentCanvas = bubbleArea.GetComponentInParent<Canvas>();
+        {
+            uiCanvas = bubbleArea.GetComponentInParent<Canvas>();
+        }
 
-        ResetExperienceUI();
+        // Start with a fresh HUD before any marker is scanned
+        ResetGame();
     }
 
-    // Called by FirebaseManager right after Login / Register / Guest
+    /// <summary>
+    /// Applies saved level and XP loaded by FirebaseManager after signing in.
+    /// </summary>
+    /// <param name="savedLevel">level loaded from the player's save</param>
+    /// <param name="savedXP">XP loaded from the player's save</param>
+    /// <param name="showWelcomeBack">whether to show a welcome back message</param>
     public void ApplyLoadedProgress(int savedLevel, int savedXP, bool showWelcomeBack)
     {
-        dogLevel = Mathf.Clamp(savedLevel, 1, maxLevel);
-        currentXP = Mathf.Clamp(savedXP, 0, xpPerLevel);
+        // Clamp loaded values so they stay inside the current level limits
+        level = Mathf.Clamp(savedLevel, 1, maxLevel);
+        xp = Mathf.Clamp(savedXP, 0, xpPerLevel);
 
-        if (dogLevel >= maxLevel)
+        if (level >= maxLevel)
         {
-            currentXP = xpPerLevel;
-            if (graduationPanel != null) graduationPanel.SetActive(true);
-            if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
+            // Open the graduation screen right away if this account already reached max level
+            xp = xpPerLevel;
+
+            if (graduationPanel != null)
+            {
+                graduationPanel.SetActive(true);
+            }
+
+            if (careButtonsGroup != null)
+            {
+                careButtonsGroup.SetActive(false);
+            }
+
             if (instructionText != null)
-                instructionText.text = $"Graduated! {dogName} reached Level {maxLevel}!";
+            {
+                instructionText.text = "Graduated! " + dogName + " reached Level " + maxLevel + "!";
+            }
         }
         else
         {
-            if (graduationPanel != null) graduationPanel.SetActive(false);
+            if (graduationPanel != null)
+            {
+                graduationPanel.SetActive(false);
+            }
+
             if (showWelcomeBack)
-                ShowFeedback($"Welcome back! Level {dogLevel} ({currentXP}/{xpPerLevel} XP)");
+            {
+                ShowFeedback("Welcome back! Level " + level + " (" + xp + "/" + xpPerLevel + " XP)");
+            }
         }
 
-        UpdateHUD();
+        // Refresh the HUD level label, XP label, and progress slider
+        if (levelText != null)
+        {
+            levelText.text = "Level " + level;
+        }
+
+        if (xpText != null)
+        {
+            xpText.text = xp + " / " + xpPerLevel + " XP";
+        }
+
+        if (xpSlider != null)
+        {
+            xpSlider.value = (float)xp / xpPerLevel;
+        }
     }
 
+    /// <summary>
+    /// Processes added, updated, and removed AR tracked images.
+    /// </summary>
+    /// <param name="args">event data with changed tracked images</param>
     private void OnImagesChanged(ARTrackablesChangedEventArgs<ARTrackedImage> args)
     {
+        // Ignore scans while StartPanel is still covering the HUD
+        bool canTrack = true;
         if (FirebaseManager.Instance != null && !FirebaseManager.Instance.hudPanel.activeInHierarchy)
-            return;
-
-        foreach (var img in args.added) HandleImage(img);
-        foreach (var img in args.updated) HandleImage(img);
-        foreach (var kvp in args.removed)
         {
-            if (kvp.Value != null && IsToyCardName(kvp.Value.referenceImage.name))
-                HideToy();
+            canTrack = false;
+        }
+
+        if (canTrack)
+        {
+            // Handle newly detected markers
+            foreach (ARTrackedImage img in args.added)
+            {
+                UpdateImage(img);
+            }
+
+            // Handle markers that moved or changed tracking state
+            foreach (ARTrackedImage img in args.updated)
+            {
+                UpdateImage(img);
+            }
+
+            // Hide the toy when its marker leaves tracking
+            foreach (KeyValuePair<TrackableId, ARTrackedImage> kvp in args.removed)
+            {
+                if (kvp.Value != null)
+                {
+                    string removedName = kvp.Value.referenceImage.name;
+                    if (removedName == "Toy_Card" || removedName == "Treat_Card")
+                    {
+                        toyVisible = false;
+                        editorToy = false;
+                        spottedToy = false;
+
+                        if (toy != null)
+                        {
+                            toy.SetActive(false);
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private bool IsToyCardName(string imageName)
+    /// <summary>
+    /// Updates Hufflepuff or the 3D toy based on the tracked reference image.
+    /// </summary>
+    /// <param name="img">tracked image returned by AR Foundation</param>
+    private void UpdateImage(ARTrackedImage img)
     {
-        return imageName == "Toy_Card" || imageName == "Treat_Card";
-    }
+        string cardName = img.referenceImage.name;
 
-    private void HandleImage(ARTrackedImage img)
-    {
-        // 1. DOG HOUSE BROCHURE -> Spawns Hufflepuff upright once
-        if (img.referenceImage.name == "Brochure_Card" && img.trackingState == TrackingState.Tracking && !hasSpawnedDog)
+        // Spawn Hufflepuff upright once when the brochure card is tracked
+        if (cardName == "Brochure_Card" && img.trackingState == TrackingState.Tracking && !dogSpawned)
         {
-            SpawnDogAt(img.transform.position);
+            SpawnDog(img.transform.position);
         }
 
-        // 2. TOY CARD -> Awareness (+5) & Dog Runs to Play (+5)
-        if (IsToyCardName(img.referenceImage.name) && toyPrefab != null)
+        // Spawn or move the 3D toy when the toy card is tracked
+        if ((cardName == "Toy_Card" || cardName == "Treat_Card") && toyPrefab != null)
         {
             if (img.trackingState == TrackingState.Tracking)
             {
-                if (activeToy == null)
-                    activeToy = Instantiate(toyPrefab, img.transform.position, img.transform.rotation);
+                if (toy == null)
+                {
+                    toy = Instantiate(toyPrefab, img.transform.position, img.transform.rotation);
+                }
                 else
                 {
-                    activeToy.SetActive(true);
-                    activeToy.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
+                    toy.SetActive(true);
+                    toy.transform.SetPositionAndRotation(img.transform.position, img.transform.rotation);
                 }
 
-                isToyVisible = true;
-                isEditorToyActive = false;
-                HandleToyAwareness();
+                toyVisible = true;
+                editorToy = false;
+
+                // Make Hufflepuff notice the toy card the moment it enters view
+                if (dogSpawned && dog != null && !spottedToy && level < maxLevel)
+                {
+                    spottedToy = true;
+                    StopBath();
+                    HideBowl();
+
+                    // Turn Hufflepuff flat on the floor toward the toy
+                    Vector3 flatTarget = new Vector3(toy.transform.position.x, dog.transform.position.y, toy.transform.position.z);
+                    dog.transform.LookAt(flatTarget);
+
+                    if (dog.audioSource != null && dog.barkSound != null)
+                    {
+                        dog.audioSource.PlayOneShot(dog.barkSound);
+                    }
+
+                    ShowFeedback(dogName + " spotted the ball! Here he comes!");
+                }
             }
             else
             {
-                HideToy();
+                // Hide the toy if tracking drops
+                toyVisible = false;
+                editorToy = false;
+                spottedToy = false;
+
+                if (toy != null)
+                {
+                    toy.SetActive(false);
+                }
             }
         }
     }
 
-    private void HideToy()
+    /// <summary>
+    /// Spawns Hufflepuff at the given world position and unlocks the care controls.
+    /// </summary>
+    /// <param name="spawnPos">world position where Hufflepuff spawns</param>
+    private void SpawnDog(Vector3 spawnPos)
     {
-        isToyVisible = false;
-        isEditorToyActive = false;
-        hasSpottedToy = false;
-        if (activeToy != null) activeToy.SetActive(false);
-    }
-
-    private void SpawnFoodBowlInFrontOfDog()
-    {
-        if (foodBowlPrefab == null || activeDog == null) return;
-
-        // Place the bowl flat on the floor right in front of Hufflepuff's nose
-        Vector3 flatForward = Vector3.ProjectOnPlane(activeDog.transform.forward, Vector3.up).normalized;
-        if (flatForward.sqrMagnitude < 0.01f) flatForward = Vector3.forward;
-
-        Vector3 bowlPos = activeDog.transform.position
-                          + flatForward * bowlForwardOffset
-                          + Vector3.up * bowlHeightOffset;
-        Quaternion bowlRot = Quaternion.Euler(0f, activeDog.transform.eulerAngles.y, 0f);
-
-        if (activeFoodBowl == null)
-        {
-            activeFoodBowl = Instantiate(foodBowlPrefab, bowlPos, bowlRot);
-        }
-        else
-        {
-            activeFoodBowl.SetActive(true);
-            activeFoodBowl.transform.SetPositionAndRotation(bowlPos, bowlRot);
-        }
-
-        if (hideBowlCoroutine != null)
-            StopCoroutine(hideBowlCoroutine);
-        hideBowlCoroutine = StartCoroutine(HideFoodBowlAfterDelay(bowlShowDuration));
-    }
-
-    private IEnumerator HideFoodBowlAfterDelay(float delay)
-    {
-        yield return new WaitForSeconds(delay);
-        HideFoodBowl();
-    }
-
-    private void HideFoodBowl()
-    {
-        isEating = false;
-        if (hideBowlCoroutine != null)
-        {
-            StopCoroutine(hideBowlCoroutine);
-            hideBowlCoroutine = null;
-        }
-        if (activeFoodBowl != null)
-            activeFoodBowl.SetActive(false);
-    }
-
-    // Object Awareness (+5 ITD): Dog notices the Toy Card the moment it enters view
-    private void HandleToyAwareness()
-    {
-        if (!hasSpawnedDog || activeDog == null || hasSpottedToy || dogLevel >= maxLevel) return;
-
-        hasSpottedToy = true;
-        StopBathingState();
-        HideFoodBowl();
-        LookDogAt(activeToy.transform.position);
-        PlaySFX(activeDog.barkSound);
-        ShowFeedback($"{dogName} spotted the ball! Here he comes!");
-    }
-
-    private void SpawnDogAt(Vector3 spawnPos)
-    {
-        hasSpawnedDog = true;
+        // Instantiate Hufflepuff upright in world space so he can walk freely
+        dogSpawned = true;
         GameObject spawned = Instantiate(dogPrefab, spawnPos, Quaternion.identity);
-        activeDog = spawned.GetComponent<DogBehaviour>();
+        dog = spawned.GetComponent<DogBehaviour>();
 
-        if (Camera.main != null)
-            LookDogAt(Camera.main.transform.position);
-
-        if (dogLevel < maxLevel)
+        // Face Hufflepuff toward the camera when he spawns
+        if (Camera.main != null && dog != null)
         {
-            if (careButtonsGroup != null) careButtonsGroup.SetActive(true);
-            RestoreDefaultInstruction();
+            Vector3 flatCam = new Vector3(Camera.main.transform.position.x, dog.transform.position.y, Camera.main.transform.position.z);
+            dog.transform.LookAt(flatCam);
         }
 
-        if (FirebaseManager.Instance != null)
-            FirebaseManager.Instance.AddGlobalSelection();
+        // Show the care controls if the player has not graduated yet
+        if (level < maxLevel)
+        {
+            if (careButtonsGroup != null)
+            {
+                careButtonsGroup.SetActive(true);
+            }
 
-        UpdateHUD();
+            if (instructionText != null)
+            {
+                instructionText.text = dogName + " is here! Walk, play with a toy, feed, or bathe to reach Level " + maxLevel + ".";
+            }
+        }
+
+        // Record this adoption session in Firebase
+        if (FirebaseManager.Instance != null)
+        {
+            FirebaseManager.Instance.AddGlobalSelection();
+        }
+
+        // Refresh the HUD values
+        if (levelText != null)
+        {
+            levelText.text = "Level " + level;
+        }
+
+        if (xpText != null)
+        {
+            xpText.text = xp + " / " + xpPerLevel + " XP";
+        }
+
+        if (xpSlider != null)
+        {
+            xpSlider.value = (float)xp / xpPerLevel;
+        }
     }
 
+    /// <summary>
+    /// Updates timers, editor shortcuts, pet movement, toy chasing, and bubble swiping each frame.
+    /// </summary>
     private void Update()
     {
-        // Auto-hide coral feedback pill after 3 seconds (stays visible while bathing so you see bubbles left)
-        if (feedbackHideTimer > 0f && !isBathing)
+        // Hide the coral feedback pill after 3 seconds, unless bathing so the bubble count stays visible
+        if (feedbackTimer > 0f && !bathing)
         {
-            feedbackHideTimer -= Time.deltaTime;
-            if (feedbackHideTimer <= 0f && feedbackPill != null)
+            feedbackTimer -= Time.deltaTime;
+            if (feedbackTimer <= 0f && feedbackPill != null)
+            {
                 feedbackPill.SetActive(false);
+            }
         }
 
-        if (toyPlayCooldown > 0f)
-            toyPlayCooldown -= Time.deltaTime;
+        // Tick down the toy and feeding cooldown timers
+        if (toyCooldown > 0f)
+        {
+            toyCooldown -= Time.deltaTime;
+        }
 
-        if (feedCooldownTimer > 0f)
-            feedCooldownTimer -= Time.deltaTime;
+        if (eatCooldown > 0f)
+        {
+            eatCooldown -= Time.deltaTime;
+        }
 
-        // UNITY EDITOR TEST SHORTCUTS (Space = Spawn, W = Walk, T = Spawn Ball for Hufflepuff to Chase)
+        // Keyboard test shortcuts for the Unity Editor once the HUD is active
         if (Keyboard.current != null && FirebaseManager.Instance != null && FirebaseManager.Instance.hudPanel.activeInHierarchy)
         {
-            if (!hasSpawnedDog && Keyboard.current.spaceKey.wasPressedThisFrame && Camera.main != null)
+            if (!dogSpawned && Keyboard.current.spaceKey.wasPressedThisFrame && Camera.main != null)
             {
+                // Spawn Hufflepuff 2 meters in front of the editor camera
                 Vector3 inFront = Camera.main.transform.position + Camera.main.transform.forward * 2.0f + Vector3.down * 0.5f;
-                SpawnDogAt(inFront);
+                SpawnDog(inFront);
             }
-            else if (hasSpawnedDog && dogLevel < maxLevel)
+            else if (dogSpawned && level < maxLevel)
             {
+                // Press W to simulate walking XP
                 if (Keyboard.current.wKey.wasPressedThisFrame)
+                {
                     AddXP(walkXP, "Great walk!");
+                }
 
+                // Press T to drop the toy ball left or right so Hufflepuff runs to it
                 if (Keyboard.current.tKey.wasPressedThisFrame)
-                    HandleEditorToyKey();
+                {
+                    if (dog != null && Camera.main != null && !playing && toyCooldown <= 0f)
+                    {
+                        StopBath();
+                        HideBowl();
+
+                        // Project camera directions onto the floor so the ball stays level with Hufflepuff
+                        Transform cam = Camera.main.transform;
+                        Vector3 flatForward = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
+                        Vector3 flatRight = Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized;
+
+                        if (flatForward.sqrMagnitude < 0.01f)
+                        {
+                            flatForward = Vector3.forward;
+                        }
+
+                        if (flatRight.sqrMagnitude < 0.01f)
+                        {
+                            flatRight = Vector3.right;
+                        }
+
+                        Vector3 toyPos = cam.position + flatForward * 2.1f + flatRight * (toySide * 0.9f);
+                        toyPos.y = dog.transform.position.y + 0.08f;
+
+                        // Flip to the other side if Hufflepuff is already standing near that spot
+                        Vector3 flatToy = new Vector3(toyPos.x, dog.transform.position.y, toyPos.z);
+                        if (Vector3.Distance(dog.transform.position, flatToy) < 0.9f)
+                        {
+                            toySide = -toySide;
+                            toyPos = cam.position + flatForward * 2.1f + flatRight * (toySide * 0.9f);
+                            toyPos.y = dog.transform.position.y + 0.08f;
+                        }
+                        else
+                        {
+                            toySide = -toySide;
+                        }
+
+                        if (toyPrefab != null)
+                        {
+                            if (toy == null)
+                            {
+                                toy = Instantiate(toyPrefab, toyPos, Quaternion.identity);
+                            }
+                            else
+                            {
+                                toy.SetActive(true);
+                                toy.transform.position = toyPos;
+                            }
+
+                            editorToy = true;
+                            spottedToy = true;
+
+                            // Turn Hufflepuff toward the ball and bark
+                            Vector3 flatLook = new Vector3(toy.transform.position.x, dog.transform.position.y, toy.transform.position.z);
+                            dog.transform.LookAt(flatLook);
+
+                            if (dog.audioSource != null && dog.barkSound != null)
+                            {
+                                dog.audioSource.PlayOneShot(dog.barkSound);
+                            }
+
+                            ShowFeedback(dogName + " spotted the ball! Here he comes!");
+                        }
+                        else
+                        {
+                            Debug.LogWarning("Toy Prefab is empty! Drag ToyPrefab into GameManager -> ARPetManager -> Toy Prefab.");
+                        }
+                    }
+                }
             }
         }
 
-        if (!hasSpawnedDog || activeDog == null || dogLevel >= maxLevel) return;
-
-        // Priority: If the toy ball is out and ready, Hufflepuff runs to it instead of following the camera
-        bool shouldChaseToy = (isToyVisible || isEditorToyActive)
-                              && activeToy != null
-                              && activeToy.activeInHierarchy
-                              && toyPlayCooldown <= 0f
-                              && !isBathing
-                              && !isEating
-                              && !isPlayingWithToy;
-
-        if (shouldChaseToy)
+        // Run movement, toy chasing, and bath bubble swiping once Hufflepuff is active
+        if (dogSpawned && dog != null && level < maxLevel)
         {
-            HandleChaseToy();
-        }
-        else
-        {
-            HandleDogWalking();
-        }
+            // Check if Hufflepuff should chase the toy ball right now
+            bool shouldChaseToy = (toyVisible || editorToy)
+                                  && toy != null
+                                  && toy.activeInHierarchy
+                                  && toyCooldown <= 0f
+                                  && !bathing
+                                  && !eating
+                                  && !playing;
 
-        HandleDogBathing();
-    }
+            if (shouldChaseToy)
+            {
+                // Run toward the ball until Hufflepuff gets close enough to play
+                Vector3 flatToyPos = new Vector3(toy.transform.position.x, dog.transform.position.y, toy.transform.position.z);
+                float toyDist = Vector3.Distance(dog.transform.position, flatToyPos);
 
-    private void HandleEditorToyKey()
-    {
-        if (activeDog == null || Camera.main == null || isPlayingWithToy || toyPlayCooldown > 0f) return;
+                if (toyDist > toyReachDistance)
+                {
+                    if (dog.animator != null)
+                    {
+                        dog.animator.SetBool("isWalking", true);
+                    }
 
-        StopBathingState();
-        HideFoodBowl();
-
-        // Spawn the ball on Hufflepuff's floor level to the left/right in front of the camera so he runs to it
-        Transform cam = Camera.main.transform;
-        Vector3 flatForward = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
-        Vector3 flatRight = Vector3.ProjectOnPlane(cam.right, Vector3.up).normalized;
-        if (flatForward.sqrMagnitude < 0.01f) flatForward = Vector3.forward;
-        if (flatRight.sqrMagnitude < 0.01f) flatRight = Vector3.right;
-
-        Vector3 toyPos = cam.position + flatForward * 2.1f + flatRight * (editorToySide * 0.9f);
-        toyPos.y = activeDog.transform.position.y + 0.08f;
-
-        // If Hufflepuff is already standing near that spot, toss the ball to the opposite side
-        Vector3 flatToy = new Vector3(toyPos.x, activeDog.transform.position.y, toyPos.z);
-        if (Vector3.Distance(activeDog.transform.position, flatToy) < 0.9f)
-        {
-            editorToySide = -editorToySide;
-            toyPos = cam.position + flatForward * 2.1f + flatRight * (editorToySide * 0.9f);
-            toyPos.y = activeDog.transform.position.y + 0.08f;
-        }
-        else
-        {
-            editorToySide = -editorToySide;
-        }
-
-        if (toyPrefab != null)
-        {
-            if (activeToy == null)
-                activeToy = Instantiate(toyPrefab, toyPos, Quaternion.identity);
+                    dog.transform.LookAt(flatToyPos);
+                    dog.transform.position = Vector3.MoveTowards(dog.transform.position, flatToyPos, toyChaseSpeed * Time.deltaTime);
+                }
+                else
+                {
+                    OnToyCardTouchedDog(toy.transform.position);
+                }
+            }
             else
             {
-                activeToy.SetActive(true);
-                activeToy.transform.position = toyPos;
-            }
-        }
-        else
-        {
-            Debug.LogWarning("Toy Prefab is empty! Drag ToyPrefab into GameManager -> ARPetManager -> Toy Prefab.");
-            return;
-        }
-
-        isEditorToyActive = true;
-        hasSpottedToy = false;
-        HandleToyAwareness();
-    }
-
-    // Moves Hufflepuff toward the ball until he reaches it
-    private void HandleChaseToy()
-    {
-        Vector3 flatToyPos = new Vector3(activeToy.transform.position.x, activeDog.transform.position.y, activeToy.transform.position.z);
-        float toyDist = Vector3.Distance(activeDog.transform.position, flatToyPos);
-
-        if (toyDist > toyReachDistance)
-        {
-            if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", true);
-            activeDog.transform.LookAt(flatToyPos);
-            activeDog.transform.position = Vector3.MoveTowards(activeDog.transform.position, flatToyPos, toyChaseSpeed * Time.deltaTime);
-        }
-        else
-        {
-            OnToyCardTouchedDog(activeToy.transform.position);
-        }
-    }
-
-    private IEnumerator HideEditorToyAfterDelay(float delay)
-    {
-        yield return new WaitForSeconds(delay);
-        if (!isToyVisible && isEditorToyActive)
-        {
-            isEditorToyActive = false;
-            hasSpottedToy = false;
-            if (activeToy != null) activeToy.SetActive(false);
-        }
-    }
-
-    private void HandleDogWalking()
-    {
-        if (Camera.main == null) return;
-
-        // Stand still while bathing, eating from his bowl, or doing a playful toy hop
-        if (isBathing || isEating || isPlayingWithToy)
-        {
-            if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
-            return;
-        }
-
-        Transform cam = Camera.main.transform;
-        Vector3 flatCamPos = new Vector3(cam.position.x, activeDog.transform.position.y, cam.position.z);
-        float dist = Vector3.Distance(activeDog.transform.position, flatCamPos);
-
-        if (dist > 1.2f)
-        {
-            if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", true);
-            activeDog.transform.LookAt(flatCamPos);
-            activeDog.transform.position = Vector3.MoveTowards(activeDog.transform.position, flatCamPos, 0.8f * Time.deltaTime);
-
-            walkTimer += Time.deltaTime;
-            if (walkTimer >= 2.5f)
-            {
-                walkTimer = 0f;
-                AddXP(walkXP, "Great walk!");
-            }
-        }
-        else
-        {
-            if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
-        }
-    }
-
-    // Interactive Bubble Swipe Bath System
-    private void HandleDogBathing()
-    {
-        if (!isBathing) return;
-
-        // Gently float the UI bubble sprites so they feel alive
-        for (int i = 0; i < activeBubbles.Count; i++)
-        {
-            ActiveBubble b = activeBubbles[i];
-            if (b.rect == null) continue;
-            float bobY = Mathf.Sin(Time.time * 3.0f + b.phase) * 14f;
-            float bobX = Mathf.Cos(Time.time * 2.0f + b.phase) * 8f;
-            b.rect.anchoredPosition = b.basePos + new Vector2(bobX, bobY);
-        }
-
-        // Read finger touch (phone) OR mouse drag (Unity Editor)
-        bool isPressing = false;
-        Vector2 screenPos = Vector2.zero;
-        float moveDelta = 0f;
-
-        if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
-        {
-            isPressing = true;
-            screenPos = Touchscreen.current.primaryTouch.position.ReadValue();
-            moveDelta = Touchscreen.current.primaryTouch.delta.ReadValue().magnitude;
-        }
-        else if (Pointer.current != null && Pointer.current.press.isPressed)
-        {
-            isPressing = true;
-            screenPos = Pointer.current.position.ReadValue();
-            moveDelta = Pointer.current.delta.ReadValue().magnitude;
-        }
-
-        if (!isPressing) return;
-
-        // If UI bubbles are set up, pop any bubble the player swipes over
-        if (activeBubbles.Count > 0)
-        {
-            if (moveDelta < 1.0f) return; // Require a real swipe motion
-
-            Camera uiCam = (parentCanvas != null && parentCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
-                ? parentCanvas.worldCamera
-                : null;
-
-            for (int i = activeBubbles.Count - 1; i >= 0; i--)
-            {
-                RectTransform bubbleRect = activeBubbles[i].rect;
-                if (bubbleRect != null && RectTransformUtility.RectangleContainsScreenPoint(bubbleRect, screenPos, uiCam))
+                // Otherwise follow the player's camera when they move away
+                if (Camera.main != null)
                 {
-                    Destroy(bubbleRect.gameObject);
-                    activeBubbles.RemoveAt(i);
-                    PlaySFX(bubblePopSound != null ? bubblePopSound : activeDog.barkSound);
-
-                    if (activeBubbles.Count > 0)
+                    if (bathing || eating || playing)
                     {
-                        UpdateBubbleCountUI(justPopped: true);
+                        // Keep Hufflepuff still while bathing, eating, or hopping
+                        if (dog.animator != null)
+                        {
+                            dog.animator.SetBool("isWalking", false);
+                        }
                     }
                     else
                     {
-                        FinishBath();
-                        break;
+                        Transform cam = Camera.main.transform;
+                        Vector3 flatCamPos = new Vector3(cam.position.x, dog.transform.position.y, cam.position.z);
+                        float dist = Vector3.Distance(dog.transform.position, flatCamPos);
+
+                        if (dist > 1.2f)
+                        {
+                            if (dog.animator != null)
+                            {
+                                dog.animator.SetBool("isWalking", true);
+                            }
+
+                            dog.transform.LookAt(flatCamPos);
+                            dog.transform.position = Vector3.MoveTowards(dog.transform.position, flatCamPos, 0.8f * Time.deltaTime);
+
+                            // Give walking XP every 2.5 seconds
+                            walkTimer += Time.deltaTime;
+                            if (walkTimer >= 2.5f)
+                            {
+                                walkTimer = 0f;
+                                AddXP(walkXP, "Great walk!");
+                            }
+                        }
+                        else
+                        {
+                            if (dog.animator != null)
+                            {
+                                dog.animator.SetBool("isWalking", false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Animate the floating bath bubbles and check for finger or mouse swipes
+            if (bathing)
+            {
+                // Float each bubble gently using sine and cosine waves
+                for (int i = 0; i < bubbleRects.Count; i++)
+                {
+                    if (bubbleRects[i] != null)
+                    {
+                        float bobY = Mathf.Sin(Time.time * 3.0f + bubblePhases[i]) * 14f;
+                        float bobX = Mathf.Cos(Time.time * 2.0f + bubblePhases[i]) * 8f;
+                        bubbleRects[i].anchoredPosition = bubblePositions[i] + new Vector2(bobX, bobY);
+                    }
+                }
+
+                // Read finger touch on phone or mouse drag in Unity Editor
+                bool pressing = false;
+                Vector2 screenPos = Vector2.zero;
+                float moveDelta = 0f;
+
+                if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed)
+                {
+                    pressing = true;
+                    screenPos = Touchscreen.current.primaryTouch.position.ReadValue();
+                    moveDelta = Touchscreen.current.primaryTouch.delta.ReadValue().magnitude;
+                }
+                else if (Pointer.current != null && Pointer.current.press.isPressed)
+                {
+                    pressing = true;
+                    screenPos = Pointer.current.position.ReadValue();
+                    moveDelta = Pointer.current.delta.ReadValue().magnitude;
+                }
+
+                if (pressing)
+                {
+                    if (bubbleRects.Count > 0)
+                    {
+                        // Require actual movement so resting a finger does not pop bubbles
+                        if (moveDelta >= 1.0f)
+                        {
+                            Camera uiCam = null;
+                            if (uiCanvas != null && uiCanvas.renderMode != RenderMode.ScreenSpaceOverlay)
+                            {
+                                uiCam = uiCanvas.worldCamera;
+                            }
+
+                            // Loop backwards so removing a popped bubble does not shift unchecked indexes
+                            for (int i = bubbleRects.Count - 1; i >= 0; i--)
+                            {
+                                RectTransform rect = bubbleRects[i];
+                                if (rect != null && RectTransformUtility.RectangleContainsScreenPoint(rect, screenPos, uiCam))
+                                {
+                                    // Destroy the bubble and remove it from the lists
+                                    Destroy(rect.gameObject);
+                                    bubbleRects.RemoveAt(i);
+                                    bubblePositions.RemoveAt(i);
+                                    bubblePhases.RemoveAt(i);
+
+                                    // Play the bubble pop clip, or fall back to Hufflepuff's bark
+                                    AudioClip popClip = dog.barkSound;
+                                    if (bubblePopSound != null)
+                                    {
+                                        popClip = bubblePopSound;
+                                    }
+
+                                    if (dog.audioSource != null && popClip != null)
+                                    {
+                                        dog.audioSource.PlayOneShot(popClip);
+                                    }
+
+                                    if (bubbleRects.Count > 0)
+                                    {
+                                        // Update the remaining bubble counter on the HUD
+                                        int left = bubbleRects.Count;
+                                        string bubbleWord = "bubbles";
+                                        if (left == 1)
+                                        {
+                                            bubbleWord = "bubble";
+                                        }
+
+                                        if (bubbleCountText != null)
+                                        {
+                                            bubbleCountText.gameObject.SetActive(true);
+                                            bubbleCountText.text = "Bubbles left: " + left + " / " + bubblesToPop;
+                                        }
+
+                                        if (instructionText != null)
+                                        {
+                                            instructionText.text = "Swipe to pop all bubbles! (" + left + " " + bubbleWord + " left)";
+                                        }
+
+                                        if (left == 1)
+                                        {
+                                            ShowFeedback("Pop! 1 bubble left — almost done!");
+                                        }
+                                        else
+                                        {
+                                            ShowFeedback("Pop! " + left + " / " + bubblesToPop + " bubbles left!");
+                                        }
+                                    }
+                                    else
+                                    {
+                                        // Last bubble popped, so finish the bath and award XP
+                                        StopBath();
+
+                                        if (dog.heartParticles != null)
+                                        {
+                                            dog.heartParticles.Play();
+                                        }
+
+                                        if (dog.audioSource != null && dog.barkSound != null)
+                                        {
+                                            dog.audioSource.PlayOneShot(dog.barkSound);
+                                        }
+
+                                        AddXP(bathXP, "Squeaky clean!");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (moveDelta > 8f)
+                    {
+                        // Fallback swipe completion if no UI bubble prefab is assigned
+                        StopBath();
+
+                        if (dog.heartParticles != null)
+                        {
+                            dog.heartParticles.Play();
+                        }
+
+                        if (dog.audioSource != null && dog.barkSound != null)
+                        {
+                            dog.audioSource.PlayOneShot(dog.barkSound);
+                        }
+
+                        AddXP(bathXP, "Squeaky clean!");
                     }
                 }
             }
         }
-        else if (moveDelta > 8f)
-        {
-            // Fallback if Bubble Area / Bubble Prefab hasn't been assigned yet
-            FinishBath();
-        }
     }
 
-    private void SpawnBathBubbles()
-    {
-        ClearBathBubbles();
-
-        if (bubbleArea == null || bubbleUIPrefab == null) return;
-
-        bubbleArea.gameObject.SetActive(true);
-        if (parentCanvas == null) parentCanvas = bubbleArea.GetComponentInParent<Canvas>();
-        Canvas.ForceUpdateCanvases();
-
-        // Compute wide, screen-filling playable bounds (even if BubbleArea is still small in Inspector)
-        RectTransform canvasRect = parentCanvas != null ? parentCanvas.GetComponent<RectTransform>() : null;
-        float usableW;
-        float usableH;
-        float centerOffsetY = 0f;
-
-        if (bubbleArea.rect.width >= 400f && bubbleArea.rect.height >= 400f)
-        {
-            usableW = bubbleArea.rect.width - 140f;
-            usableH = bubbleArea.rect.height - 140f;
-        }
-        else if (canvasRect != null && canvasRect.rect.width > 100f)
-        {
-            // Spread across 78% of screen width & 52% of screen height (safe from top bar & bottom Care card)
-            bubbleArea.anchoredPosition = Vector2.zero;
-            usableW = canvasRect.rect.width * 0.78f;
-            usableH = canvasRect.rect.height * 0.52f;
-            centerOffsetY = canvasRect.rect.height * 0.03f;
-        }
-        else
-        {
-            usableW = 750f;
-            usableH = 900f;
-        }
-
-        // Divide area into balanced grid zones so bubbles spread across the whole screen without clumping
-        int count = Mathf.Max(1, bubblesToPop);
-        int cols = (usableW >= usableH)
-            ? Mathf.CeilToInt(Mathf.Sqrt(count))
-            : (count <= 4 ? 2 : (count <= 8 ? 2 : 3));
-        int rows = Mathf.CeilToInt((float)count / cols);
-
-        List<int> cellIndices = new List<int>(cols * rows);
-        for (int c = 0; c < cols * rows; c++)
-            cellIndices.Add(c);
-
-        // Shuffle zones so bubble layout feels fresh every bath
-        for (int i = cellIndices.Count - 1; i > 0; i--)
-        {
-            int swap = Random.Range(0, i + 1);
-            int tmp = cellIndices[i];
-            cellIndices[i] = cellIndices[swap];
-            cellIndices[swap] = tmp;
-        }
-
-        float cellW = usableW / cols;
-        float cellH = usableH / rows;
-
-        for (int i = 0; i < count; i++)
-        {
-            GameObject bObj = Instantiate(bubbleUIPrefab, bubbleArea);
-            RectTransform rt = bObj.GetComponent<RectTransform>();
-            if (rt == null) continue;
-
-            rt.anchorMin = new Vector2(0.5f, 0.5f);
-            rt.anchorMax = new Vector2(0.5f, 0.5f);
-
-            int cell = cellIndices[i];
-            int col = cell % cols;
-            int row = cell / cols;
-
-            float baseX = -usableW * 0.5f + cellW * (col + 0.5f);
-            float baseY = -usableH * 0.5f + cellH * (row + 0.5f) + centerOffsetY;
-
-            // Natural random offset inside each zone
-            float jitterX = Random.Range(-cellW * 0.25f, cellW * 0.25f);
-            float jitterY = Random.Range(-cellH * 0.25f, cellH * 0.25f);
-            Vector2 pos = new Vector2(baseX + jitterX, baseY + jitterY);
-            rt.anchoredPosition = pos;
-
-            float randScale = Random.Range(0.8f, 1.25f);
-            rt.localScale = new Vector3(randScale, randScale, 1f);
-
-            activeBubbles.Add(new ActiveBubble
-            {
-                rect = rt,
-                basePos = pos,
-                phase = Random.Range(0f, Mathf.PI * 2f)
-            });
-        }
-    }
-
-    private void UpdateBubbleCountUI(bool justPopped)
-    {
-        int left = activeBubbles.Count;
-        string bubbleWord = left == 1 ? "bubble" : "bubbles";
-
-        if (bubbleCountText != null)
-        {
-            bubbleCountText.gameObject.SetActive(true);
-            bubbleCountText.text = $"Bubbles left: {left} / {bubblesToPop}";
-        }
-
-        if (instructionText != null)
-            instructionText.text = $"Swipe to pop all bubbles! ({left} {bubbleWord} left)";
-
-        string msg = justPopped
-            ? (left == 1 ? "Pop! 1 bubble left — almost done!" : $"Pop! {left} / {bubblesToPop} bubbles left!")
-            : $"Swipe {left} bubbles to wash {dogName}!";
-        ShowFeedback(msg);
-    }
-
-    private void ClearBathBubbles()
-    {
-        for (int i = 0; i < activeBubbles.Count; i++)
-        {
-            if (activeBubbles[i].rect != null)
-                Destroy(activeBubbles[i].rect.gameObject);
-        }
-        activeBubbles.Clear();
-
-        if (bubbleArea != null)
-            bubbleArea.gameObject.SetActive(false);
-
-        if (bubbleCountText != null)
-            bubbleCountText.gameObject.SetActive(false);
-    }
-
-    private void FinishBath()
-    {
-        StopBathingState();
-        if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
-        PlaySFX(activeDog.barkSound);
-        AddXP(bathXP, "Squeaky clean!");
-    }
-
-    private void StopBathingState()
-    {
-        bool wasBathing = isBathing;
-        isBathing = false;
-        ClearBathBubbles();
-        if (activeDog != null)
-        {
-            if (activeDog.animator != null) activeDog.animator.SetBool("isBathing", false);
-            if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Stop();
-        }
-        if (wasBathing && hasSpawnedDog && dogLevel < maxLevel)
-            RestoreDefaultInstruction();
-    }
-
-    private void RestoreDefaultInstruction()
-    {
-        if (instructionText != null)
-            instructionText.text = $"{dogName} is here! Walk, play with a toy, feed, or bathe to reach Level {maxLevel}.";
-    }
-
-    // Hook to Feed button
+    /// <summary>
+    /// Feeds Hufflepuff, spawns his food bowl in front of him, and awards feeding XP.
+    /// </summary>
     public void FeedDog()
     {
-        if (activeDog == null || dogLevel >= maxLevel) return;
-
-        if (feedCooldownTimer > 0f)
+        if (dog != null && level < maxLevel)
         {
-            ShowFeedback($"{dogName} is still chewing!");
-            return;
-        }
-
-        feedCooldownTimer = feedCooldown;
-        isEating = true;
-        StopBathingState();
-
-        if (activeDog.animator != null)
-        {
-            activeDog.animator.SetBool("isWalking", false);
-            activeDog.animator.SetTrigger("doEat");
-        }
-
-        SpawnFoodBowlInFrontOfDog();
-
-        if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
-        PlaySFX(activeDog.barkSound);
-        AddXP(feedXP, "Yum!");
-    }
-
-    // Triggered when Hufflepuff reaches the ball or touches its collider
-    public void OnToyCardTouchedDog(Vector3 toyPos)
-    {
-        if (activeDog == null || toyPlayCooldown > 0f || dogLevel >= maxLevel) return;
-
-        toyPlayCooldown = 4.0f;
-        StopBathingState();
-        HideFoodBowl();
-        if (activeDog.animator != null) activeDog.animator.SetBool("isWalking", false);
-        LookDogAt(toyPos);
-        if (activeDog.heartParticles != null) activeDog.heartParticles.Play();
-        PlaySFX(activeDog.barkSound);
-        StartCoroutine(PlayfulHopRoutine());
-        AddXP(toyXP, "Playtime!");
-
-        if (isEditorToyActive)
-            StartCoroutine(HideEditorToyAfterDelay(1.5f));
-    }
-
-    // Makes Hufflepuff do 2 excited little hops when playing with his toy
-    private IEnumerator PlayfulHopRoutine()
-    {
-        if (activeDog == null) yield break;
-        isPlayingWithToy = true;
-
-        float floorY = activeDog.transform.position.y;
-        float duration = 0.7f;
-        float elapsed = 0f;
-
-        while (elapsed < duration && activeDog != null)
-        {
-            elapsed += Time.deltaTime;
-            float hop = Mathf.Abs(Mathf.Sin((elapsed / duration) * Mathf.PI * 2f)) * 0.14f;
-            Vector3 p = activeDog.transform.position;
-            activeDog.transform.position = new Vector3(p.x, floorY + hop, p.z);
-            yield return null;
-        }
-
-        if (activeDog != null)
-        {
-            Vector3 p = activeDog.transform.position;
-            activeDog.transform.position = new Vector3(p.x, floorY, p.z);
-        }
-
-        isPlayingWithToy = false;
-    }
-
-    // Hook to Bathe button
-    public void StartBath()
-    {
-        if (activeDog == null || dogLevel >= maxLevel) return;
-
-        // If already bathing, remind the player instead of resetting their popped bubbles
-        if (isBathing && activeBubbles.Count > 0)
-        {
-            UpdateBubbleCountUI(justPopped: false);
-            return;
-        }
-
-        HideFoodBowl();
-        isBathing = true;
-        if (activeDog.animator != null)
-        {
-            activeDog.animator.SetBool("isWalking", false);
-            activeDog.animator.SetBool("isBathing", true);
-        }
-        if (activeDog.bubbleParticles != null) activeDog.bubbleParticles.Play();
-
-        SpawnBathBubbles();
-        if (activeBubbles.Count > 0)
-            UpdateBubbleCountUI(justPopped: false);
-        else
-            ShowFeedback($"Swipe across screen to scrub {dogName}!");
-    }
-
-    private void AddXP(int baseAmount, string actionLabel)
-    {
-        if (dogLevel >= maxLevel) return;
-
-        int multiplier = (FirebaseManager.Instance != null && FirebaseManager.Instance.isDoubleXPActive) ? 2 : 1;
-        int gained = baseAmount * multiplier;
-        currentXP += gained;
-
-        string boostTag = multiplier == 2 ? " (2X)" : "";
-        ShowFeedback($"{actionLabel} +{gained} XP{boostTag}");
-
-        bool leveledUp = false;
-        while (currentXP >= xpPerLevel && dogLevel < maxLevel)
-        {
-            currentXP -= xpPerLevel;
-            dogLevel++;
-            leveledUp = true;
-        }
-
-        if (leveledUp)
-        {
-            PlaySFX(activeDog.levelUpSound);
-
-            if (FirebaseManager.Instance != null)
-                FirebaseManager.Instance.SaveDogLevel(dogLevel);
-
-            if (dogLevel >= maxLevel)
+            if (eatCooldown > 0f)
             {
-                currentXP = xpPerLevel; // Fill bar to 100% on Graduation
-                StopBathingState();
-                HideFoodBowl();
-                if (activeDog != null && activeDog.animator != null)
-                    activeDog.animator.SetBool("isWalking", false);
+                // Prevent spamming the Feed button while Hufflepuff is still chewing
+                ShowFeedback(dogName + " is still chewing!");
+            }
+            else
+            {
+                eatCooldown = feedCooldown;
+                eating = true;
+                StopBath();
 
-                if (graduationPanel != null) graduationPanel.SetActive(true);
-                if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
-                if (instructionText != null)
-                    instructionText.text = $"Graduated! {dogName} reached Level {maxLevel}!";
+                // Trigger the eating animation
+                if (dog.animator != null)
+                {
+                    dog.animator.SetBool("isWalking", false);
+                    dog.animator.SetTrigger("doEat");
+                }
+
+                // Spawn the food bowl flat on the floor in front of Hufflepuff
+                if (foodBowlPrefab != null)
+                {
+                    Vector3 flatForward = Vector3.ProjectOnPlane(dog.transform.forward, Vector3.up).normalized;
+                    if (flatForward.sqrMagnitude < 0.01f)
+                    {
+                        flatForward = Vector3.forward;
+                    }
+
+                    Vector3 bowlPos = dog.transform.position + flatForward * bowlForwardOffset + Vector3.up * bowlHeightOffset;
+                    Quaternion bowlRot = Quaternion.Euler(0f, dog.transform.eulerAngles.y, 0f);
+
+                    if (bowl == null)
+                    {
+                        bowl = Instantiate(foodBowlPrefab, bowlPos, bowlRot);
+                    }
+                    else
+                    {
+                        bowl.SetActive(true);
+                        bowl.transform.SetPositionAndRotation(bowlPos, bowlRot);
+                    }
+
+                    // Restart the timer that clears the bowl once Hufflepuff finishes eating
+                    if (bowlTimer != null)
+                    {
+                        StopCoroutine(bowlTimer);
+                    }
+
+                    bowlTimer = StartCoroutine(HideBowlLater(bowlShowDuration));
+                }
+
+                // Burst hearts, bark, and give feeding XP
+                if (dog.heartParticles != null)
+                {
+                    dog.heartParticles.Play();
+                }
+
+                if (dog.audioSource != null && dog.barkSound != null)
+                {
+                    dog.audioSource.PlayOneShot(dog.barkSound);
+                }
+
+                AddXP(feedXP, "Yum!");
             }
         }
-
-        // Save this player's personal Level & XP to Firebase every time XP updates
-        if (FirebaseManager.Instance != null)
-            FirebaseManager.Instance.SaveUserProgress(dogLevel, currentXP);
-
-        UpdateHUD();
     }
 
-    private void LookDogAt(Vector3 targetPos)
+    /// <summary>
+    /// Triggers playful hopping, hearts, sound, and XP when Hufflepuff reaches the toy.
+    /// </summary>
+    /// <param name="toyPos">world position of the toy ball</param>
+    public void OnToyCardTouchedDog(Vector3 toyPos)
     {
-        if (activeDog == null) return;
-        Vector3 flatTarget = new Vector3(targetPos.x, activeDog.transform.position.y, targetPos.z);
-        activeDog.transform.LookAt(flatTarget);
+        if (dog != null && toyCooldown <= 0f && level < maxLevel)
+        {
+            toyCooldown = 4.0f;
+            StopBath();
+            HideBowl();
+
+            if (dog.animator != null)
+            {
+                dog.animator.SetBool("isWalking", false);
+            }
+
+            // Face Hufflepuff toward the toy ball
+            Vector3 flatTarget = new Vector3(toyPos.x, dog.transform.position.y, toyPos.z);
+            dog.transform.LookAt(flatTarget);
+
+            // Burst hearts, bark, do two playful hops, and give playtime XP
+            if (dog.heartParticles != null)
+            {
+                dog.heartParticles.Play();
+            }
+
+            if (dog.audioSource != null && dog.barkSound != null)
+            {
+                dog.audioSource.PlayOneShot(dog.barkSound);
+            }
+
+            StartCoroutine(HopRoutine());
+            AddXP(toyXP, "Playtime!");
+
+            // Clear the test ball shortly after playtime when testing in the Editor
+            if (editorToy)
+            {
+                StartCoroutine(HideEditorToyLater(1.5f));
+            }
+        }
     }
 
-    private void PlaySFX(AudioClip clip)
+    /// <summary>
+    /// Starts the bath shower animation and spreads swipeable bubble sprites across the screen.
+    /// </summary>
+    public void StartBath()
     {
-        if (activeDog != null && activeDog.audioSource != null && clip != null)
-            activeDog.audioSource.PlayOneShot(clip);
+        if (dog != null && level < maxLevel)
+        {
+            // Remind the player how many bubbles are left if a bath is already in progress
+            if (bathing && bubbleRects.Count > 0)
+            {
+                int left = bubbleRects.Count;
+                string bubbleWord = "bubbles";
+                if (left == 1)
+                {
+                    bubbleWord = "bubble";
+                }
+
+                if (bubbleCountText != null)
+                {
+                    bubbleCountText.gameObject.SetActive(true);
+                    bubbleCountText.text = "Bubbles left: " + left + " / " + bubblesToPop;
+                }
+
+                if (instructionText != null)
+                {
+                    instructionText.text = "Swipe to pop all bubbles! (" + left + " " + bubbleWord + " left)";
+                }
+
+                ShowFeedback("Swipe " + left + " bubbles to wash " + dogName + "!");
+            }
+            else
+            {
+                HideBowl();
+                bathing = true;
+
+                // Switch Hufflepuff to the shower animation and play 3D bubble particles
+                if (dog.animator != null)
+                {
+                    dog.animator.SetBool("isWalking", false);
+                    dog.animator.SetBool("isBathing", true);
+                }
+
+                if (dog.bubbleParticles != null)
+                {
+                    dog.bubbleParticles.Play();
+                }
+
+                // Clear any leftover UI bubbles before spawning a new set
+                for (int i = 0; i < bubbleRects.Count; i++)
+                {
+                    if (bubbleRects[i] != null)
+                    {
+                        Destroy(bubbleRects[i].gameObject);
+                    }
+                }
+
+                bubbleRects.Clear();
+                bubblePositions.Clear();
+                bubblePhases.Clear();
+
+                if (bubbleArea != null && bubbleUIPrefab != null)
+                {
+                    bubbleArea.gameObject.SetActive(true);
+
+                    if (uiCanvas == null)
+                    {
+                        uiCanvas = bubbleArea.GetComponentInParent<Canvas>();
+                    }
+
+                    // Force a canvas update so rect width and height are accurate right away
+                    Canvas.ForceUpdateCanvases();
+
+                    RectTransform canvasRect = null;
+                    if (uiCanvas != null)
+                    {
+                        canvasRect = uiCanvas.GetComponent<RectTransform>();
+                    }
+
+                    // Calculate a wide safe region so bubbles spread out without covering top or bottom UI
+                    float usableW = 750f;
+                    float usableH = 900f;
+                    float centerOffsetY = 0f;
+
+                    if (bubbleArea.rect.width >= 400f && bubbleArea.rect.height >= 400f)
+                    {
+                        usableW = bubbleArea.rect.width - 140f;
+                        usableH = bubbleArea.rect.height - 140f;
+                    }
+                    else if (canvasRect != null && canvasRect.rect.width > 100f)
+                    {
+                        bubbleArea.anchoredPosition = Vector2.zero;
+                        usableW = canvasRect.rect.width * 0.78f;
+                        usableH = canvasRect.rect.height * 0.52f;
+                        centerOffsetY = canvasRect.rect.height * 0.03f;
+                    }
+
+                    // Split the area into grid cells so bubbles do not clump together
+                    int count = Mathf.Max(1, bubblesToPop);
+                    int cols = 2;
+
+                    if (usableW >= usableH)
+                    {
+                        cols = Mathf.CeilToInt(Mathf.Sqrt(count));
+                    }
+                    else
+                    {
+                        if (count > 8)
+                        {
+                            cols = 3;
+                        }
+                        else
+                        {
+                            cols = 2;
+                        }
+                    }
+
+                    int rows = Mathf.CeilToInt((float)count / cols);
+
+                    // Build a list of cell indexes and shuffle them so each bath layout feels fresh
+                    List<int> cellIndices = new List<int>(cols * rows);
+                    for (int c = 0; c < cols * rows; c++)
+                    {
+                        cellIndices.Add(c);
+                    }
+
+                    for (int i = cellIndices.Count - 1; i > 0; i--)
+                    {
+                        int swap = Random.Range(0, i + 1);
+                        int tmp = cellIndices[i];
+                        cellIndices[i] = cellIndices[swap];
+                        cellIndices[swap] = tmp;
+                    }
+
+                    float cellW = usableW / cols;
+                    float cellH = usableH / rows;
+
+                    // Spawn one bubble in each shuffled cell with a small random offset
+                    for (int i = 0; i < count; i++)
+                    {
+                        GameObject bubbleObj = Instantiate(bubbleUIPrefab, bubbleArea);
+                        RectTransform rt = bubbleObj.GetComponent<RectTransform>();
+
+                        if (rt != null)
+                        {
+                            rt.anchorMin = new Vector2(0.5f, 0.5f);
+                            rt.anchorMax = new Vector2(0.5f, 0.5f);
+
+                            int cell = cellIndices[i];
+                            int col = cell % cols;
+                            int row = cell / cols;
+
+                            float baseX = -usableW * 0.5f + cellW * (col + 0.5f);
+                            float baseY = -usableH * 0.5f + cellH * (row + 0.5f) + centerOffsetY;
+
+                            float jitterX = Random.Range(-cellW * 0.25f, cellW * 0.25f);
+                            float jitterY = Random.Range(-cellH * 0.25f, cellH * 0.25f);
+                            Vector2 pos = new Vector2(baseX + jitterX, baseY + jitterY);
+                            rt.anchoredPosition = pos;
+
+                            float randScale = Random.Range(0.8f, 1.25f);
+                            rt.localScale = new Vector3(randScale, randScale, 1f);
+
+                            bubbleRects.Add(rt);
+                            bubblePositions.Add(pos);
+                            bubblePhases.Add(Random.Range(0f, Mathf.PI * 2f));
+                        }
+                    }
+                }
+
+                // Show the starting bubble swipe prompt
+                if (bubbleRects.Count > 0)
+                {
+                    int left = bubbleRects.Count;
+                    string bubbleWord = "bubbles";
+                    if (left == 1)
+                    {
+                        bubbleWord = "bubble";
+                    }
+
+                    if (bubbleCountText != null)
+                    {
+                        bubbleCountText.gameObject.SetActive(true);
+                        bubbleCountText.text = "Bubbles left: " + left + " / " + bubblesToPop;
+                    }
+
+                    if (instructionText != null)
+                    {
+                        instructionText.text = "Swipe to pop all bubbles! (" + left + " " + bubbleWord + " left)";
+                    }
+
+                    ShowFeedback("Swipe " + left + " bubbles to wash " + dogName + "!");
+                }
+                else
+                {
+                    ShowFeedback("Swipe across screen to scrub " + dogName + "!");
+                }
+            }
+        }
     }
 
+    /// <summary>
+    /// Displays a temporary message in the coral feedback pill.
+    /// </summary>
+    /// <param name="msg">text to show in the feedback pill</param>
     public void ShowFeedback(string msg)
     {
-        if (feedbackPill != null) feedbackPill.SetActive(true);
-        if (feedbackText != null) feedbackText.text = msg;
-        feedbackHideTimer = 3.0f;
+        // Reveal the pill and update its text
+        if (feedbackPill != null)
+        {
+            feedbackPill.SetActive(true);
+        }
+
+        if (feedbackText != null)
+        {
+            feedbackText.text = msg;
+        }
+
+        // Reset the auto-hide countdown to 3 seconds
+        feedbackTimer = 3.0f;
     }
 
-    private void UpdateHUD()
-    {
-        if (levelText != null) levelText.text = $"Level {dogLevel}";
-        if (xpText != null) xpText.text = $"{currentXP} / {xpPerLevel} XP";
-        if (xpSlider != null) xpSlider.value = (float)currentXP / xpPerLevel;
-    }
-
-    // Hook to Play again / Submit pledge button on GraduationPanel
+    /// <summary>
+    /// Saves the graduation pledge, clears the scene, and returns to the start screen.
+    /// </summary>
     public void SubmitPledgeAndRestart()
     {
+        // Stop any running coroutines so timers do not fire after restart
         StopAllCoroutines();
-        hideBowlCoroutine = null;
-        isPlayingWithToy = false;
+        bowlTimer = null;
+        playing = false;
 
+        // Save the pledge and reset this player's cloud save for the next playthrough
         if (pledgeInput != null && FirebaseManager.Instance != null)
         {
             FirebaseManager.Instance.SavePledge(pledgeInput.text);
-            FirebaseManager.Instance.SaveUserProgress(1, 0); // Reset cloud save for next playthrough
+            FirebaseManager.Instance.SaveUserProgress(1, 0);
             pledgeInput.text = "";
         }
 
-        if (activeDog != null) Destroy(activeDog.gameObject);
-        HideToy();
-        HideFoodBowl();
-        ResetExperienceUI();
+        // Remove Hufflepuff from the scene
+        if (dog != null)
+        {
+            Destroy(dog.gameObject);
+        }
 
+        // Hide the toy and bowl and reset the HUD
+        toyVisible = false;
+        editorToy = false;
+        spottedToy = false;
+
+        if (toy != null)
+        {
+            toy.SetActive(false);
+        }
+
+        HideBowl();
+        ResetGame();
+
+        // Return to the login screen
         if (FirebaseManager.Instance != null)
         {
             FirebaseManager.Instance.hudPanel.SetActive(false);
@@ -883,27 +1094,303 @@ public class ARPetManager : MonoBehaviour
         }
     }
 
-    private void ResetExperienceUI()
+    /// <summary>
+    /// Adds XP, handles level-ups and graduation, and saves progress to Firebase.
+    /// </summary>
+    /// <param name="baseAmount">XP gained before any 2X boost</param>
+    /// <param name="actionLabel">short label describing the care action</param>
+    private void AddXP(int baseAmount, string actionLabel)
     {
-        hasSpawnedDog = false;
-        hasSpottedToy = false;
-        isToyVisible = false;
-        isEditorToyActive = false;
-        isPlayingWithToy = false;
-        isEating = false;
-        toyPlayCooldown = 0f;
-        feedCooldownTimer = 0f;
-        dogLevel = 1;
-        currentXP = 0;
-        StopBathingState();
-        HideFoodBowl();
+        if (level < maxLevel)
+        {
+            // Double the XP gain if the web dashboard 2X boost is active
+            int multiplier = 1;
+            if (FirebaseManager.Instance != null && FirebaseManager.Instance.isDoubleXPActive)
+            {
+                multiplier = 2;
+            }
 
-        if (careButtonsGroup != null) careButtonsGroup.SetActive(false);
-        if (graduationPanel != null) graduationPanel.SetActive(false);
-        if (feedbackPill != null) feedbackPill.SetActive(false);
+            int gained = baseAmount * multiplier;
+            xp += gained;
+
+            string boostTag = "";
+            if (multiplier == 2)
+            {
+                boostTag = " (2X)";
+            }
+
+            ShowFeedback(actionLabel + " +" + gained + " XP" + boostTag);
+
+            // Carry extra XP into the next level when levelling up
+            bool leveledUp = false;
+            while (xp >= xpPerLevel && level < maxLevel)
+            {
+                xp -= xpPerLevel;
+                level++;
+                leveledUp = true;
+            }
+
+            if (leveledUp)
+            {
+                if (dog != null && dog.audioSource != null && dog.levelUpSound != null)
+                {
+                    dog.audioSource.PlayOneShot(dog.levelUpSound);
+                }
+
+                if (FirebaseManager.Instance != null)
+                {
+                    FirebaseManager.Instance.SaveDogLevel(level);
+                }
+
+                // Trigger graduation when Hufflepuff hits max level
+                if (level >= maxLevel)
+                {
+                    xp = xpPerLevel;
+                    StopBath();
+                    HideBowl();
+
+                    if (dog != null && dog.animator != null)
+                    {
+                        dog.animator.SetBool("isWalking", false);
+                    }
+
+                    if (graduationPanel != null)
+                    {
+                        graduationPanel.SetActive(true);
+                    }
+
+                    if (careButtonsGroup != null)
+                    {
+                        careButtonsGroup.SetActive(false);
+                    }
+
+                    if (instructionText != null)
+                    {
+                        instructionText.text = "Graduated! " + dogName + " reached Level " + maxLevel + "!";
+                    }
+                }
+            }
+
+            // Save this player's updated level and XP to Firebase
+            if (FirebaseManager.Instance != null)
+            {
+                FirebaseManager.Instance.SaveUserProgress(level, xp);
+            }
+
+            // Refresh the HUD bar and labels
+            if (levelText != null)
+            {
+                levelText.text = "Level " + level;
+            }
+
+            if (xpText != null)
+            {
+                xpText.text = xp + " / " + xpPerLevel + " XP";
+            }
+
+            if (xpSlider != null)
+            {
+                xpSlider.value = (float)xp / xpPerLevel;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ends the bath state, destroys all UI bubbles, and restores the default instruction text.
+    /// </summary>
+    private void StopBath()
+    {
+        bool wasBathing = bathing;
+        bathing = false;
+
+        // Destroy all spawned bubble UI objects and clear their lists
+        for (int i = 0; i < bubbleRects.Count; i++)
+        {
+            if (bubbleRects[i] != null)
+            {
+                Destroy(bubbleRects[i].gameObject);
+            }
+        }
+
+        bubbleRects.Clear();
+        bubblePositions.Clear();
+        bubblePhases.Clear();
+
+        if (bubbleArea != null)
+        {
+            bubbleArea.gameObject.SetActive(false);
+        }
+
+        if (bubbleCountText != null)
+        {
+            bubbleCountText.gameObject.SetActive(false);
+        }
+
+        // Stop the shower animation and 3D bubble particles
+        if (dog != null)
+        {
+            if (dog.animator != null)
+            {
+                dog.animator.SetBool("isBathing", false);
+            }
+
+            if (dog.bubbleParticles != null)
+            {
+                dog.bubbleParticles.Stop();
+            }
+        }
+
+        // Put back the normal gameplay instruction after bathing finishes
+        if (wasBathing && dogSpawned && level < maxLevel && instructionText != null)
+        {
+            instructionText.text = dogName + " is here! Walk, play with a toy, feed, or bathe to reach Level " + maxLevel + ".";
+        }
+    }
+
+    /// <summary>
+    /// Hides the food bowl and lets Hufflepuff walk again.
+    /// </summary>
+    private void HideBowl()
+    {
+        eating = false;
+
+        // Cancel any active bowl hide timer
+        if (bowlTimer != null)
+        {
+            StopCoroutine(bowlTimer);
+            bowlTimer = null;
+        }
+
+        if (bowl != null)
+        {
+            bowl.SetActive(false);
+        }
+    }
+
+    /// <summary>
+    /// Resets all session flags and HUD panels back to the starting state.
+    /// </summary>
+    private void ResetGame()
+    {
+        // Reset gameplay flags, cooldowns, and progression
+        dogSpawned = false;
+        spottedToy = false;
+        toyVisible = false;
+        editorToy = false;
+        playing = false;
+        eating = false;
+        toyCooldown = 0f;
+        eatCooldown = 0f;
+        level = 1;
+        xp = 0;
+
+        StopBath();
+        HideBowl();
+
+        // Hide gameplay panels until Hufflepuff is scanned
+        if (careButtonsGroup != null)
+        {
+            careButtonsGroup.SetActive(false);
+        }
+
+        if (graduationPanel != null)
+        {
+            graduationPanel.SetActive(false);
+        }
+
+        if (feedbackPill != null)
+        {
+            feedbackPill.SetActive(false);
+        }
+
         if (instructionText != null)
-            instructionText.text = $"Place the Dog House Brochure on the floor and scan it to meet {dogName}!";
+        {
+            instructionText.text = "Place the Dog House Brochure on the floor and scan it to meet " + dogName + "!";
+        }
 
-        UpdateHUD();
+        // Reset the HUD level label, XP label, and progress slider
+        if (levelText != null)
+        {
+            levelText.text = "Level " + level;
+        }
+
+        if (xpText != null)
+        {
+            xpText.text = xp + " / " + xpPerLevel + " XP";
+        }
+
+        if (xpSlider != null)
+        {
+            xpSlider.value = (float)xp / xpPerLevel;
+        }
+    }
+
+    /// <summary>
+    /// Waits until Hufflepuff finishes eating before hiding the food bowl.
+    /// </summary>
+    /// <param name="delay">seconds to wait before hiding the bowl</param>
+    /// <returns>coroutine enumerator for Unity</returns>
+    private IEnumerator HideBowlLater(float delay)
+    {
+        // Wait for the eating duration to finish, then hide the bowl
+        yield return new WaitForSeconds(delay);
+        HideBowl();
+    }
+
+    /// <summary>
+    /// Waits briefly after playtime before hiding the editor test ball.
+    /// </summary>
+    /// <param name="delay">seconds to wait before hiding the test ball</param>
+    /// <returns>coroutine enumerator for Unity</returns>
+    private IEnumerator HideEditorToyLater(float delay)
+    {
+        // Wait briefly before clearing the test ball if no real AR card is visible
+        yield return new WaitForSeconds(delay);
+
+        if (!toyVisible && editorToy)
+        {
+            editorToy = false;
+            spottedToy = false;
+
+            if (toy != null)
+            {
+                toy.SetActive(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes Hufflepuff do two excited hops when playing with the toy ball.
+    /// </summary>
+    /// <returns>coroutine enumerator for Unity</returns>
+    private IEnumerator HopRoutine()
+    {
+        if (dog != null)
+        {
+            playing = true;
+
+            float floorY = dog.transform.position.y;
+            float duration = 0.7f;
+            float elapsed = 0f;
+
+            // Move Hufflepuff up and down twice using a sine wave
+            while (elapsed < duration && dog != null)
+            {
+                elapsed += Time.deltaTime;
+                float hop = Mathf.Abs(Mathf.Sin((elapsed / duration) * Mathf.PI * 2f)) * 0.14f;
+                Vector3 pos = dog.transform.position;
+                dog.transform.position = new Vector3(pos.x, floorY + hop, pos.z);
+                yield return null;
+            }
+
+            // Snap Hufflepuff back onto the floor height once the hops finish
+            if (dog != null)
+            {
+                Vector3 pos = dog.transform.position;
+                dog.transform.position = new Vector3(pos.x, floorY, pos.z);
+            }
+
+            playing = false;
+        }
     }
 }
