@@ -1,3 +1,11 @@
+/*
+ * Hufflepuff
+ * Darryl Yap & Raenyssa Lim Wan Rui
+ * DDA x ITD ASG1
+ *
+ * Firebasemanager.cs
+ */
+
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -7,9 +15,6 @@ using Firebase.Database;
 using Firebase.Extensions;
 using TMPro;
 
-/// <summary>
-/// Handles Firebase login, registration, guest fallback, and realtime database syncing.
-/// </summary>
 public class FirebaseManager : MonoBehaviour
 {
     public static FirebaseManager Instance;
@@ -35,103 +40,50 @@ public class FirebaseManager : MonoBehaviour
     private bool ready = false;
     private int selectedCount = 0;
 
-    /// <summary>
-    /// Marks when the adopter counter needs a UI refresh on the main thread.
-    /// </summary>
     private bool updateAdoptersText = false;
-
-    /// <summary>
-    /// Marks when the 2X XP boost banner needs a UI refresh on the main thread.
-    /// </summary>
     private bool updateBoostText = false;
 
     private Color normalColor = new Color32(110, 75, 70, 255);
     private Color errorColor = new Color32(217, 80, 63, 255);
 
-    /// <summary>
-    /// Stores the shared instance of this script when the scene loads.
-    /// </summary>
     private void Awake()
     {
-        // Save a reference to this script so other scripts can call it easily
+        // Runs when the scene loads, ARPetManager finds this script through Instance
         Instance = this;
     }
 
-    /// <summary>
-    /// Initializes Firebase and starts listening for live shelter data updates.
-    /// </summary>
     private void Start()
     {
-        // Show a connecting message while Firebase starts up
-        if (authStatusText != null)
-        {
-            authStatusText.text = "Connecting to shelter database...";
-            authStatusText.color = normalColor;
-        }
+        // Runs once on startup to verify Firebase dependencies and attach live database listeners
+        SetStatus("Connecting to shelter database...", false);
 
-        // Check if Firebase dependencies are available on this device
         FirebaseApp.CheckAndFixDependenciesAsync().ContinueWithOnMainThread(task =>
         {
+            // runs once the async check finishes, back on Unity's main thread so UI is safe to touch
             if (task.Result == DependencyStatus.Available)
             {
-                // Grab the default Firebase auth and database instances
                 auth = FirebaseAuth.DefaultInstance;
                 db = FirebaseDatabase.DefaultInstance.RootReference;
                 ready = true;
 
-                // Tell the player they can sign in now
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Sign in to save your pup's progress";
-                    authStatusText.color = normalColor;
-                }
+                SetStatus("Sign in to save your pup's progress", false);
 
-                // Listen for live updates to the total adopter count
-                db.Child("dogs/" + dogDbKey + "/selectedCount").ValueChanged += (sender, args) =>
-                {
-                    if (args.DatabaseError == null)
-                    {
-                        if (args.Snapshot != null && args.Snapshot.Value != null)
-                        {
-                            // Store the new count and let Update refresh the UI safely on the main thread
-                            int.TryParse(args.Snapshot.Value.ToString(), out selectedCount);
-                            updateAdoptersText = true;
-                        }
-                    }
-                };
-
-                // Listen for live 2X XP boost toggles from the web dashboard
-                db.Child("dogs/" + dogDbKey + "/doubleXP").ValueChanged += (sender, args) =>
-                {
-                    if (args.DatabaseError == null)
-                    {
-                        if (args.Snapshot != null && args.Snapshot.Value != null)
-                        {
-                            // Store the boost state and let Update show the banner on the main thread
-                            bool.TryParse(args.Snapshot.Value.ToString(), out isDoubleXPActive);
-                            updateBoostText = true;
-                        }
-                    }
-                };
+                // live listeners for the adopter counter and the web dashboard 2X XP toggle
+                db.Child("dogs/" + dogDbKey + "/selectedCount").ValueChanged += OnSelectedCountChanged;
+                db.Child("dogs/" + dogDbKey + "/doubleXP").ValueChanged += OnDoubleXPChanged;
             }
             else
             {
-                // Let the player know they can still play offline as a guest
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Offline mode ready — tap Play as guest!";
-                    authStatusText.color = errorColor;
-                }
+                // Firebase isn't available on this device, tell the player to use guest mode
+                SetStatus("Offline mode ready - tap Play as guest!", true);
             }
         });
     }
 
-    /// <summary>
-    /// Applies pending Firebase UI updates on the Unity main thread.
-    /// </summary>
     private void Update()
     {
-        // Update the adopter count text when Firebase sends a new value
+        // Runs every frame, Firebase fires ValueChanged off the main thread and UI can only be touched on it
+        // so OnSelectedCountChanged and OnDoubleXPChanged set these flags and Update does the actual refresh
         if (updateAdoptersText)
         {
             updateAdoptersText = false;
@@ -142,566 +94,391 @@ public class FirebaseManager : MonoBehaviour
             }
         }
 
-        // Show a feedback message when the web dashboard toggles 2X XP
         if (updateBoostText)
         {
             updateBoostText = false;
 
             if (ARPetManager.Instance != null)
             {
-                if (isDoubleXPActive)
-                {
-                    ARPetManager.Instance.ShowFeedback("2X XP BOOST ACTIVE!");
-                }
-                else
-                {
-                    ARPetManager.Instance.ShowFeedback("Normal XP Mode");
-                }
+                string msg = isDoubleXPActive ? "2X XP BOOST ACTIVE!" : "Normal XP Mode";
+                ARPetManager.Instance.ShowFeedback(msg);
             }
         }
     }
 
     /// <summary>
-    /// Signs in an existing email account and loads their saved pet progress.
+    /// Signs in an email account then loads saved progress, falls back offline if Firebase isn't ready
     /// </summary>
     public void LoginWithEmail()
     {
-        // Switch straight to offline mode if Firebase is not ready
+        // Checks Firebase readiness and inputs, signs in asynchronously, then loads the player's save
         if (!ready)
         {
-            if (authStatusText != null)
-            {
-                authStatusText.text = "Database unreachable — continuing in Offline Mode.";
-                authStatusText.color = normalColor;
-            }
-
-            // Open the game HUD in offline mode
-            startPanel.SetActive(false);
-            hudPanel.SetActive(true);
-
-            if (ARPetManager.Instance != null)
-            {
-                ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                ARPetManager.Instance.ShowFeedback("Offline Mode Active");
-            }
+            // database never finished connecting, continue offline instead of blocking play
+            EnterOffline("Database unreachable - continuing in Offline Mode.");
+            return;
         }
-        else
+
+        string email = emailInput != null ? emailInput.text.Trim() : "";
+        string pass = passwordInput != null ? passwordInput.text : "";
+
+        if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
         {
-            // Read the email typed into the input field
-            string email = "";
-            if (emailInput != null)
-            {
-                email = emailInput.text.Trim();
-            }
-
-            // Read the password typed into the input field
-            string pass = "";
-            if (passwordInput != null)
-            {
-                pass = passwordInput.text;
-            }
-
-            // Make sure both fields were filled in before calling Firebase
-            if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
-            {
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Please enter both your email and password.";
-                    authStatusText.color = errorColor;
-                }
-            }
-            else
-            {
-                // Show signing-in feedback
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Signing in...";
-                    authStatusText.color = normalColor;
-                }
-
-                // Sign in using Firebase Authentication
-                auth.SignInWithEmailAndPasswordAsync(email, pass).ContinueWithOnMainThread(signInTask =>
-                {
-                    if (signInTask.IsFaulted || signInTask.IsCanceled)
-                    {
-                        // Convert the Firebase auth error into a friendly message for the player
-                        string msg = "Invalid email or password. Please check and try again.";
-
-                        if (signInTask.Exception != null)
-                        {
-                            Exception baseEx = signInTask.Exception.GetBaseException();
-                            if (baseEx is FirebaseException)
-                            {
-                                FirebaseException fbEx = (FirebaseException)baseEx;
-                                AuthError errorCode = (AuthError)fbEx.ErrorCode;
-
-                                if (errorCode == AuthError.InvalidEmail)
-                                {
-                                    msg = "That doesn't look like a valid email address.";
-                                }
-                                else if (errorCode == AuthError.MissingEmail)
-                                {
-                                    msg = "Please enter your email address.";
-                                }
-                                else if (errorCode == AuthError.MissingPassword)
-                                {
-                                    msg = "Please enter your password.";
-                                }
-                                else if (errorCode == AuthError.WeakPassword)
-                                {
-                                    msg = "Password is too weak — use at least 6 characters.";
-                                }
-                                else if (errorCode == AuthError.EmailAlreadyInUse)
-                                {
-                                    msg = "An account with this email already exists. Try Log in!";
-                                }
-                                else if (errorCode == AuthError.UserNotFound)
-                                {
-                                    msg = "No account found with that email. Try Register!";
-                                }
-                                else if (errorCode == AuthError.WrongPassword)
-                                {
-                                    msg = "Incorrect password. Please try again.";
-                                }
-                                else if (errorCode == AuthError.NetworkRequestFailed)
-                                {
-                                    msg = "No internet connection — tap Play as guest for Offline Mode!";
-                                }
-                                else if (errorCode == AuthError.TooManyRequests)
-                                {
-                                    msg = "Too many attempts. Wait a moment or tap Play as guest.";
-                                }
-                            }
-                        }
-
-                        // Display the error message on the login panel
-                        if (authStatusText != null)
-                        {
-                            authStatusText.text = msg;
-                            authStatusText.color = errorColor;
-                        }
-                    }
-                    else
-                    {
-                        // Load this player's saved level and XP before opening the HUD
-                        if (ready && db != null && auth != null && auth.CurrentUser != null)
-                        {
-                            string uid = auth.CurrentUser.UserId;
-
-                            if (authStatusText != null)
-                            {
-                                authStatusText.text = "Loading your saved progress...";
-                                authStatusText.color = normalColor;
-                            }
-
-                            // Fetch the player's save node from Firebase
-                            db.Child("users").Child(uid).GetValueAsync().ContinueWithOnMainThread(loadTask =>
-                            {
-                                int savedLevel = 1;
-                                int savedXP = 0;
-                                bool foundSave = false;
-
-                                if (loadTask.IsFaulted || loadTask.IsCanceled)
-                                {
-                                    Debug.LogWarning("Could not load user save (check Firebase Rules for 'users'): " + loadTask.Exception);
-                                }
-                                else
-                                {
-                                    if (loadTask.Result != null && loadTask.Result.Exists)
-                                    {
-                                        // Read saved dog level if present
-                                        if (loadTask.Result.Child("dogLevel").Value != null)
-                                        {
-                                            int.TryParse(loadTask.Result.Child("dogLevel").Value.ToString(), out savedLevel);
-                                            foundSave = true;
-                                        }
-
-                                        // Read saved XP if present
-                                        if (loadTask.Result.Child("currentXP").Value != null)
-                                        {
-                                            int.TryParse(loadTask.Result.Child("currentXP").Value.ToString(), out savedXP);
-                                        }
-
-                                        // Keep loaded numbers from going below minimum values
-                                        if (savedLevel < 1)
-                                        {
-                                            savedLevel = 1;
-                                        }
-
-                                        if (savedXP < 0)
-                                        {
-                                            savedXP = 0;
-                                        }
-                                    }
-                                }
-
-                                // Reset the login label and switch to the game HUD
-                                if (authStatusText != null)
-                                {
-                                    authStatusText.text = "Sign in to save your pup's progress";
-                                    authStatusText.color = normalColor;
-                                }
-
-                                startPanel.SetActive(false);
-                                hudPanel.SetActive(true);
-
-                                // Pass the loaded level and XP to the pet script
-                                if (ARPetManager.Instance != null)
-                                {
-                                    bool returning = foundSave && (savedLevel > 1 || savedXP > 0);
-                                    ARPetManager.Instance.ApplyLoadedProgress(savedLevel, savedXP, returning);
-                                }
-                            });
-                        }
-                        else
-                        {
-                            // Open the HUD at Level 1 if no user object is available
-                            if (authStatusText != null)
-                            {
-                                authStatusText.text = "Sign in to save your pup's progress";
-                                authStatusText.color = normalColor;
-                            }
-
-                            startPanel.SetActive(false);
-                            hudPanel.SetActive(true);
-
-                            if (ARPetManager.Instance != null)
-                            {
-                                ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                            }
-                        }
-                    }
-                });
-            }
+            // stop before calling Firebase if either box is blank
+            SetStatus("Please enter both your email and password.", true);
+            return;
         }
+
+        SetStatus("Signing in...", false);
+
+        auth.SignInWithEmailAndPasswordAsync(email, pass).ContinueWithOnMainThread(task =>
+        {
+            // runs back on the main thread when sign-in completes
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                string msg = GetAuthError(task.Exception, "Invalid email or password. Please check and try again.");
+                SetStatus(msg, true);
+                return;
+            }
+
+            // signed in, now fetch this account's saved level and XP before opening the HUD
+            LoadUserProgress();
+        });
     }
 
     /// <summary>
-    /// Creates a new email account and starts a fresh saved game.
+    /// Creates a new email account and seeds a fresh save, falls back offline if Firebase isn't ready
     /// </summary>
     public void RegisterWithEmail()
     {
-        // Switch straight to offline mode if Firebase is not ready
+        // Validates the form, creates the Firebase auth account, seeds a Level 1 save, then opens the HUD
         if (!ready)
         {
-            if (authStatusText != null)
-            {
-                authStatusText.text = "Database unreachable — continuing in Offline Mode.";
-                authStatusText.color = normalColor;
-            }
-
-            // Open the game HUD in offline mode
-            startPanel.SetActive(false);
-            hudPanel.SetActive(true);
-
-            if (ARPetManager.Instance != null)
-            {
-                ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                ARPetManager.Instance.ShowFeedback("Offline Mode Active");
-            }
+            // database isn't ready, drop into offline mode
+            EnterOffline("Database unreachable - continuing in Offline Mode.");
+            return;
         }
-        else
+
+        string email = emailInput != null ? emailInput.text.Trim() : "";
+        string pass = passwordInput != null ? passwordInput.text : "";
+
+        if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
         {
-            // Read the email typed into the input field
-            string email = "";
-            if (emailInput != null)
-            {
-                email = emailInput.text.Trim();
-            }
-
-            // Read the password typed into the input field
-            string pass = "";
-            if (passwordInput != null)
-            {
-                pass = passwordInput.text;
-            }
-
-            // Check that both fields are filled and the password has at least 6 characters
-            if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
-            {
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Please enter an email and password to register.";
-                    authStatusText.color = errorColor;
-                }
-            }
-            else if (pass.Length < 6)
-            {
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Password must be at least 6 characters long.";
-                    authStatusText.color = errorColor;
-                }
-            }
-            else
-            {
-                // Show account creation status
-                if (authStatusText != null)
-                {
-                    authStatusText.text = "Creating your account...";
-                    authStatusText.color = normalColor;
-                }
-
-                // Create the account in Firebase Authentication
-                auth.CreateUserWithEmailAndPasswordAsync(email, pass).ContinueWithOnMainThread(regTask =>
-                {
-                    if (regTask.IsFaulted || regTask.IsCanceled)
-                    {
-                        // Convert the Firebase auth error into a friendly message for the player
-                        string msg = "Could not create account. Check your email or try Play as guest.";
-
-                        if (regTask.Exception != null)
-                        {
-                            Exception baseEx = regTask.Exception.GetBaseException();
-                            if (baseEx is FirebaseException)
-                            {
-                                FirebaseException fbEx = (FirebaseException)baseEx;
-                                AuthError errorCode = (AuthError)fbEx.ErrorCode;
-
-                                if (errorCode == AuthError.InvalidEmail)
-                                {
-                                    msg = "That doesn't look like a valid email address.";
-                                }
-                                else if (errorCode == AuthError.MissingEmail)
-                                {
-                                    msg = "Please enter your email address.";
-                                }
-                                else if (errorCode == AuthError.MissingPassword)
-                                {
-                                    msg = "Please enter your password.";
-                                }
-                                else if (errorCode == AuthError.WeakPassword)
-                                {
-                                    msg = "Password is too weak — use at least 6 characters.";
-                                }
-                                else if (errorCode == AuthError.EmailAlreadyInUse)
-                                {
-                                    msg = "An account with this email already exists. Try Log in!";
-                                }
-                                else if (errorCode == AuthError.UserNotFound)
-                                {
-                                    msg = "No account found with that email. Try Register!";
-                                }
-                                else if (errorCode == AuthError.WrongPassword)
-                                {
-                                    msg = "Incorrect password. Please try again.";
-                                }
-                                else if (errorCode == AuthError.NetworkRequestFailed)
-                                {
-                                    msg = "No internet connection — tap Play as guest for Offline Mode!";
-                                }
-                                else if (errorCode == AuthError.TooManyRequests)
-                                {
-                                    msg = "Too many attempts. Wait a moment or tap Play as guest.";
-                                }
-                            }
-                        }
-
-                        // Display the error message on the login panel
-                        if (authStatusText != null)
-                        {
-                            authStatusText.text = msg;
-                            authStatusText.color = errorColor;
-                        }
-                    }
-                    else
-                    {
-                        // Create the first save record for this brand new account
-                        SaveUserProgress(1, 0);
-
-                        // Reset the login label and open the HUD at Level 1
-                        if (authStatusText != null)
-                        {
-                            authStatusText.text = "Sign in to save your pup's progress";
-                            authStatusText.color = normalColor;
-                        }
-
-                        startPanel.SetActive(false);
-                        hudPanel.SetActive(true);
-
-                        if (ARPetManager.Instance != null)
-                        {
-                            ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                        }
-                    }
-                });
-            }
+            // block empty submits
+            SetStatus("Please enter an email and password to register.", true);
+            return;
         }
+
+        if (pass.Length < 6)
+        {
+            // Firebase email auth requires at least 6 characters
+            SetStatus("Password must be at least 6 characters long.", true);
+            return;
+        }
+
+        SetStatus("Creating your account...", false);
+
+        auth.CreateUserWithEmailAndPasswordAsync(email, pass).ContinueWithOnMainThread(task =>
+        {
+            // runs back on the main thread when account creation finishes
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                string msg = GetAuthError(task.Exception, "Could not create account. Check your email or try Play as guest.");
+                SetStatus(msg, true);
+                return;
+            }
+
+            // seed the new player's save record first, then open the game at Level 1 with 0 XP
+            SaveUserProgress(1, 0);
+            EnterOnline(1, 0, false);
+        });
     }
 
     /// <summary>
-    /// Joins as an anonymous guest or falls back to offline mode when disconnected.
+    /// Anonymous sign-in with automatic offline fallback if disconnected
     /// </summary>
     public void PlayAsGuest()
     {
-        // Fall back to offline mode right away if there is no internet or Firebase is not ready
+        // Checks connectivity first, then signs in anonymously or falls back to offline mode
         if (!ready || Application.internetReachability == NetworkReachability.NotReachable)
         {
-            if (authStatusText != null)
-            {
-                authStatusText.text = "No internet detected — playing in Offline Mode!";
-                authStatusText.color = normalColor;
-            }
-
-            // Open the game HUD in offline mode
-            startPanel.SetActive(false);
-            hudPanel.SetActive(true);
-
-            if (ARPetManager.Instance != null)
-            {
-                ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                ARPetManager.Instance.ShowFeedback("Offline Mode Active");
-            }
+            // no Firebase or no network, skip auth and start offline
+            EnterOffline("No internet detected - playing in Offline Mode!");
+            return;
         }
-        else
+
+        SetStatus("Joining as guest...", false);
+
+        auth.SignInAnonymouslyAsync().ContinueWithOnMainThread(task =>
         {
-            // Show joining status while signing in anonymously
-            if (authStatusText != null)
+            // runs back on the main thread once anonymous auth completes
+            if (task.IsFaulted || task.IsCanceled)
             {
-                authStatusText.text = "Joining as guest...";
-                authStatusText.color = normalColor;
+                // anonymous auth failed, still let the player enter offline
+                EnterOffline("Auth unavailable - switched smoothly to Offline Mode!");
+                return;
             }
 
-            // Sign in anonymously so guest pledges and stats still sync when online
-            auth.SignInAnonymouslyAsync().ContinueWithOnMainThread(guestTask =>
-            {
-                if (guestTask.IsFaulted || guestTask.IsCanceled)
-                {
-                    // Switch smoothly into offline mode if anonymous sign-in fails
-                    if (authStatusText != null)
-                    {
-                        authStatusText.text = "Auth unavailable — switched smoothly to Offline Mode!";
-                        authStatusText.color = normalColor;
-                    }
-
-                    startPanel.SetActive(false);
-                    hudPanel.SetActive(true);
-
-                    if (ARPetManager.Instance != null)
-                    {
-                        ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                        ARPetManager.Instance.ShowFeedback("Offline Mode Active");
-                    }
-                }
-                else
-                {
-                    // Open the HUD for the guest session
-                    if (authStatusText != null)
-                    {
-                        authStatusText.text = "Sign in to save your pup's progress";
-                        authStatusText.color = normalColor;
-                    }
-
-                    startPanel.SetActive(false);
-                    hudPanel.SetActive(true);
-
-                    if (ARPetManager.Instance != null)
-                    {
-                        ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
-                    }
-                }
-            });
-        }
+            EnterOnline(1, 0, false);
+        });
     }
 
     /// <summary>
-    /// Saves the signed-in player's personal level and XP to Firebase.
+    /// Per-account save called by ARPetManager on XP updates and restarts, skips guests
     /// </summary>
-    /// <param name="level">current pet level to save</param>
-    /// <param name="xp">current XP amount to save</param>
     public void SaveUserProgress(int level, int xp)
     {
-        // Only save progress for signed-in email accounts so guest runs stay temporary
-        if (ready && db != null && auth != null && auth.CurrentUser != null)
+        // Packs the signed-in account's level and XP into a dictionary and writes it under users/<uid>
+        if (!HasSignedInUser() || auth.CurrentUser.IsAnonymous)
         {
-            if (!auth.CurrentUser.IsAnonymous)
-            {
-                string uid = auth.CurrentUser.UserId;
-                string userEmail = "Adopter";
-
-                if (!string.IsNullOrEmpty(auth.CurrentUser.Email))
-                {
-                    userEmail = auth.CurrentUser.Email;
-                }
-
-                // Put the player's progress fields into a dictionary for Firebase
-                Dictionary<string, object> userData = new Dictionary<string, object>();
-                userData["email"] = userEmail;
-                userData["dogKey"] = dogDbKey;
-                userData["dogLevel"] = level;
-                userData["currentXP"] = xp;
-                userData["lastPlayed"] = ServerValue.Timestamp;
-
-                // Write the data under users/{uid}
-                db.Child("users").Child(uid).SetValueAsync(userData).ContinueWithOnMainThread(saveTask =>
-                {
-                    if (saveTask.IsFaulted)
-                    {
-                        Debug.LogError("Failed to save user progress (check Firebase Rules for 'users'): " + saveTask.Exception);
-                    }
-                });
-            }
+            // no signed-in user, or guest session which is never saved to the database
+            return;
         }
+
+        string uid = auth.CurrentUser.UserId;
+        string userEmail = !string.IsNullOrEmpty(auth.CurrentUser.Email) ? auth.CurrentUser.Email : "Adopter";
+
+        Dictionary<string, object> userData = new Dictionary<string, object>();
+        userData["email"] = userEmail;
+        userData["dogKey"] = dogDbKey;
+        userData["dogLevel"] = level;
+        userData["currentXP"] = xp;
+        // ServerValue.Timestamp tells Firebase to fill in its own server time
+        userData["lastPlayed"] = ServerValue.Timestamp;
+
+        db.Child("users").Child(uid).SetValueAsync(userData).ContinueWithOnMainThread(task =>
+        {
+            if (task.IsFaulted)
+            {
+                Debug.LogError("Failed to save progress: " + task.Exception);
+            }
+        });
     }
 
     /// <summary>
-    /// Increments the global adopter selection counter in Firebase.
+    /// Global adopter counter bump called by ARPetManager when the dog spawns
     /// </summary>
     public void AddGlobalSelection()
     {
-        // Write the incremented count if Firebase and a signed-in user are ready
-        if (ready && db != null && auth != null && auth.CurrentUser != null)
+        if (!HasSignedInUser())
         {
-            db.Child("dogs/" + dogDbKey + "/selectedCount").SetValueAsync(selectedCount + 1);
+            // offline or not signed in
+            return;
         }
+
+        db.Child("dogs/" + dogDbKey + "/selectedCount").SetValueAsync(selectedCount + 1);
     }
 
     /// <summary>
-    /// Updates Hufflepuff's global level for the web dashboard.
+    /// Updates the shared dog level in Firebase when ARPetManager levels up
     /// </summary>
-    /// <param name="newLevel">latest level reached by the player</param>
     public void SaveDogLevel(int newLevel)
     {
-        // Write the new global level if Firebase and a signed-in user are ready
-        if (ready && db != null && auth != null && auth.CurrentUser != null)
+        if (!HasSignedInUser())
         {
-            db.Child("dogs/" + dogDbKey + "/globalLevel").SetValueAsync(newLevel);
+            // offline or not signed in
+            return;
         }
+
+        db.Child("dogs/" + dogDbKey + "/globalLevel").SetValueAsync(newLevel);
     }
 
     /// <summary>
-    /// Saves a graduation pledge message to Firebase.
+    /// Pushes a graduation pledge to Firebase, uses a default cheering line if blank
     /// </summary>
-    /// <param name="pledgeMessage">message entered by the player on graduation</param>
     public void SavePledge(string pledgeMessage)
     {
-        // Make sure Firebase and a signed-in user are ready before writing
-        if (ready && db != null && auth != null && auth.CurrentUser != null)
+        // Generates a unique key under pledges and writes the pledge record
+        if (!HasSignedInUser())
         {
-            // Fall back to a default cheering message if the input box was left empty
-            string cleanMsg = "Cheering for Hufflepuff to find a forever home!";
-            if (!string.IsNullOrWhiteSpace(pledgeMessage))
-            {
-                cleanMsg = pledgeMessage.Trim();
-            }
-
-            // Generate a new unique key under pledges
-            string key = db.Child("pledges").Push().Key;
-
-            // Use the account email or fall back to a guest label
-            string userEmail = "Guest Adopter";
-            if (!string.IsNullOrEmpty(auth.CurrentUser.Email))
-            {
-                userEmail = auth.CurrentUser.Email;
-            }
-
-            // Write all fields together so the Firebase validation rule passes on the first try
-            Dictionary<string, object> pledgeData = new Dictionary<string, object>();
-            pledgeData["user"] = userEmail;
-            pledgeData["message"] = cleanMsg;
-            pledgeData["timestamp"] = ServerValue.Timestamp;
-
-            db.Child("pledges").Child(key).SetValueAsync(pledgeData);
+            // offline or not signed in
+            return;
         }
+
+        string cleanMsg = !string.IsNullOrWhiteSpace(pledgeMessage)
+            ? pledgeMessage.Trim()
+            : "Cheering for Hufflepuff to find a forever home!";
+
+        // Push generates a unique key so each pledge gets its own entry
+        string key = db.Child("pledges").Push().Key;
+        string userEmail = !string.IsNullOrEmpty(auth.CurrentUser.Email) ? auth.CurrentUser.Email : "Guest Adopter";
+
+        // pledge record written under pledges/<key>
+        Dictionary<string, object> pledgeData = new Dictionary<string, object>();
+        pledgeData["user"] = userEmail;
+        pledgeData["message"] = cleanMsg;
+        pledgeData["timestamp"] = ServerValue.Timestamp;
+
+        db.Child("pledges").Child(key).SetValueAsync(pledgeData);
+    }
+
+    private void OnSelectedCountChanged(object sender, ValueChangedEventArgs args)
+    {
+        // Firebase fires this off the main thread, parse the new count and set the flag Update reads
+        if (args.DatabaseError != null || args.Snapshot == null || args.Snapshot.Value == null)
+        {
+            // ignore failed reads or missing database nodes
+            return;
+        }
+
+        int.TryParse(args.Snapshot.Value.ToString(), out selectedCount);
+        updateAdoptersText = true;
+    }
+
+    private void OnDoubleXPChanged(object sender, ValueChangedEventArgs args)
+    {
+        // Firebase fires this off the main thread, store the boost flag and signal Update to show the banner
+        if (args.DatabaseError != null || args.Snapshot == null || args.Snapshot.Value == null)
+        {
+            // ignore failed reads or missing database nodes
+            return;
+        }
+
+        bool.TryParse(args.Snapshot.Value.ToString(), out isDoubleXPActive);
+        updateBoostText = true;
+    }
+
+    private void LoadUserProgress()
+    {
+        // Reads users/<uid> once, parses saved level and XP, then switches to HUDPanel
+        if (!HasSignedInUser())
+        {
+            // no signed-in user available, open at Level 1
+            EnterOnline(1, 0, false);
+            return;
+        }
+
+        string uid = auth.CurrentUser.UserId;
+        SetStatus("Loading your saved progress...", false);
+
+        db.Child("users").Child(uid).GetValueAsync().ContinueWithOnMainThread(task =>
+        {
+            // runs back on the main thread with the database snapshot
+            int savedLevel = 1;
+            int savedXP = 0;
+            bool foundSave = false;
+
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                Debug.LogWarning("Could not load user save: " + task.Exception);
+            }
+            else if (task.Result != null && task.Result.Exists)
+            {
+                if (task.Result.Child("dogLevel").Value != null)
+                {
+                    int.TryParse(task.Result.Child("dogLevel").Value.ToString(), out savedLevel);
+                    foundSave = true;
+                }
+
+                if (task.Result.Child("currentXP").Value != null)
+                {
+                    int.TryParse(task.Result.Child("currentXP").Value.ToString(), out savedXP);
+                }
+
+                // guard against out-of-range numbers stored in the database
+                if (savedLevel < 1)
+                {
+                    savedLevel = 1;
+                }
+
+                if (savedXP < 0)
+                {
+                    savedXP = 0;
+                }
+            }
+
+            // only show the welcome back banner if they already gained some XP or levels
+            bool returning = foundSave && (savedLevel > 1 || savedXP > 0);
+            EnterOnline(savedLevel, savedXP, returning);
+        });
+    }
+
+    /// <summary>
+    /// Turns an auth exception into text for the login screen
+    /// </summary>
+    private string GetAuthError(AggregateException exception, string fallback)
+    {
+        // Unwraps the Task's AggregateException and maps Firebase's AuthError code to a status string
+        if (exception == null)
+        {
+            // no exception attached to the task
+            return fallback;
+        }
+
+        FirebaseException fbEx = exception.GetBaseException() as FirebaseException;
+        if (fbEx == null)
+        {
+            // not a Firebase error, so there's no error code to read
+            return fallback;
+        }
+
+        AuthError errorCode = (AuthError)fbEx.ErrorCode;
+
+        switch (errorCode)
+        {
+            case AuthError.InvalidEmail:
+                return "That doesn't look like a valid email address.";
+            case AuthError.MissingEmail:
+                return "Please enter your email address.";
+            case AuthError.MissingPassword:
+                return "Please enter your password.";
+            case AuthError.WeakPassword:
+                return "Password is too weak - use at least 6 characters.";
+            case AuthError.EmailAlreadyInUse:
+                return "An account with this email already exists. Try Log in!";
+            case AuthError.UserNotFound:
+                return "No account found with that email. Try Register!";
+            case AuthError.WrongPassword:
+                return "Incorrect password. Please try again.";
+            case AuthError.NetworkRequestFailed:
+                return "No internet connection - tap Play as guest for Offline Mode!";
+            case AuthError.TooManyRequests:
+                return "Too many attempts. Wait a moment or tap Play as guest.";
+            default:
+                return fallback;
+        }
+    }
+
+    private void SetStatus(string message, bool isError)
+    {
+        if (authStatusText == null)
+        {
+            return;
+        }
+
+        authStatusText.text = message;
+        authStatusText.color = isError ? errorColor : normalColor;
+    }
+
+    private void EnterOnline(int savedLevel, int savedXP, bool returning)
+    {
+        // Resets the login status text, switches panels, then hands loaded stats to ARPetManager
+        SetStatus("Sign in to save your pup's progress", false);
+        startPanel.SetActive(false);
+        hudPanel.SetActive(true);
+
+        if (ARPetManager.Instance != null)
+        {
+            ARPetManager.Instance.ApplyLoadedProgress(savedLevel, savedXP, returning);
+        }
+    }
+
+    private void EnterOffline(string reason)
+    {
+        // Opens the HUD at Level 1 without Firebase and shows the offline banner
+        SetStatus(reason, false);
+        startPanel.SetActive(false);
+        hudPanel.SetActive(true);
+
+        if (ARPetManager.Instance != null)
+        {
+            ARPetManager.Instance.ApplyLoadedProgress(1, 0, false);
+            ARPetManager.Instance.ShowFeedback("Offline Mode Active");
+        }
+    }
+
+    private bool HasSignedInUser()
+    {
+        return ready && db != null && auth != null && auth.CurrentUser != null;
     }
 }
