@@ -55,7 +55,7 @@ public class FirebaseManager : MonoBehaviour
     private void Start()
     {
         // Runs once on startup to verify Firebase dependencies and attach live database listeners
-        SetStatus("Connecting to shelter database...", false);
+        SetStatus("Connecting...", false);
 
         FirebaseApp.CheckAndFixDependenciesAsync().ContinueWithOnMainThread(task =>
         {
@@ -75,7 +75,7 @@ public class FirebaseManager : MonoBehaviour
             else
             {
                 // Firebase isn't available on this device, tell the player to use guest mode
-                SetStatus("Offline mode ready - tap Play as guest!", true);
+                SetStatus("Offline! Play as guest!", true);
             }
         });
     }
@@ -125,7 +125,7 @@ public class FirebaseManager : MonoBehaviour
         if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(pass))
         {
             // stop before calling Firebase if either box is blank
-            SetStatus("Please enter both your email and password.", true);
+            SetStatus("Please enter your email and password.", true);
             return;
         }
 
@@ -155,7 +155,7 @@ public class FirebaseManager : MonoBehaviour
         if (!ready)
         {
             // database isn't ready, drop into offline mode
-            EnterOffline("Database unreachable - continuing in Offline Mode.");
+            EnterOffline("Database unreachable. Continuing in Offline Mode.");
             return;
         }
 
@@ -203,7 +203,7 @@ public class FirebaseManager : MonoBehaviour
         if (!ready || Application.internetReachability == NetworkReachability.NotReachable)
         {
             // no Firebase or no network, skip auth and start offline
-            EnterOffline("No internet detected - playing in Offline Mode!");
+            EnterOffline("No internet detected. Playing in Offline Mode");
             return;
         }
 
@@ -215,7 +215,7 @@ public class FirebaseManager : MonoBehaviour
             if (task.IsFaulted || task.IsCanceled)
             {
                 // anonymous auth failed, still let the player enter offline
-                EnterOffline("Auth unavailable - switched smoothly to Offline Mode!");
+                EnterOffline("Auth unavailable. Offline Mode");
                 return;
             }
 
@@ -297,7 +297,7 @@ public class FirebaseManager : MonoBehaviour
 
         string cleanMsg = !string.IsNullOrWhiteSpace(pledgeMessage)
             ? pledgeMessage.Trim()
-            : "Cheering for Hufflepuff to find a forever home!";
+            : "Wonderful dog game!";
 
         // Push generates a unique key so each pledge gets its own entry
         string key = db.Child("pledges").Push().Key;
@@ -423,7 +423,7 @@ public class FirebaseManager : MonoBehaviour
             case AuthError.MissingPassword:
                 return "Please enter your password.";
             case AuthError.WeakPassword:
-                return "Password is too weak - use at least 6 characters.";
+                return "Password is too weak. Use at least 6 characters.";
             case AuthError.EmailAlreadyInUse:
                 return "An account with this email already exists. Try Log in!";
             case AuthError.UserNotFound:
@@ -431,7 +431,7 @@ public class FirebaseManager : MonoBehaviour
             case AuthError.WrongPassword:
                 return "Incorrect password. Please try again.";
             case AuthError.NetworkRequestFailed:
-                return "No internet connection - tap Play as guest for Offline Mode!";
+                return "No internet connection. Play as guest for Offline Mode!";
             case AuthError.TooManyRequests:
                 return "Too many attempts. Wait a moment or tap Play as guest.";
             default:

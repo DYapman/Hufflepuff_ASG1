@@ -972,7 +972,7 @@ public class ARPetManager : MonoBehaviour
         if (popped)
         {
             string msg = left == 1
-                ? "Pop! 1 bubble left - almost done!"
+                ? "Pop! 1 bubble left! Almost done!"
                 : "Pop! " + left + " / " + bubblesToPop + " bubbles left!";
             ShowFeedback(msg);
         }
