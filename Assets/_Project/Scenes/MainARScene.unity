@@ -5835,6 +5835,7 @@ MonoBehaviour:
   xpText: {fileID: 772824450}
   xpSlider: {fileID: 1231630937}
   instructionText: {fileID: 950489841}
+  moodText: {fileID: 0}
   feedbackPill: {fileID: 241490945}
   feedbackText: {fileID: 241490947}
   careButtonsGroup: {fileID: 489362186}
@@ -5842,7 +5843,7 @@ MonoBehaviour:
   bubbleUIPrefab: {fileID: 7263836510857772409, guid: 1874aa1208d109546b0e41454258da6c, type: 3}
   bubbleCountText: {fileID: 0}
   bubblesToPop: 6
-  bubblePopSound: {fileID: 0}
+  bubblePopSound: {fileID: 8300000, guid: a6c6d08480f7d894ea0e2e2abf373032, type: 3}
   graduationPanel: {fileID: 1178531210}
   pledgeInput: {fileID: 1774373149}
 --- !u!114 &1707220048
