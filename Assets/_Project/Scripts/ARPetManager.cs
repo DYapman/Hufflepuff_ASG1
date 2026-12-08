@@ -24,31 +24,39 @@ public class ARPetManager : MonoBehaviour
         Happy,
         Hungry,
         Dirty,
-        Bored
+        Bored,
+        Sleepy
     }
 
     [Header("Pup Info")]
     public string dogName = "Hufflepuff";
 
-    [Header("AR Manager (Drag XR Origin Here)")]
+    [Header("AR Manager")]
     public ARTrackedImageManager trackedImageManager;
 
     [Header("3D Prefabs")]
     public GameObject dogPrefab;
     public GameObject toyPrefab;
     public GameObject foodBowlPrefab;
+    public GameObject dogBedPrefab;
 
-    [Header("Food Bowl Settings (Tweak Position Here!)")]
+    [Header("Food Bowl Settings")]
     public float bowlForwardOffset = 0.45f;
     public float bowlHeightOffset = 0.0f;
     public float bowlShowDuration = 2.8f;
 
-    [Header("Leveling & Pacing (Tweak Anytime in Inspector!)")]
+    [Header("Dog Bed Settings")]
+    public float bedForwardOffset = 0.0f;
+    public float bedHeightOffset = 0.0f;
+    public float sleepDuration = 3.5f;
+
+    [Header("Leveling & Pacing")]
     public int maxLevel = 5;
     public int xpPerLevel = 60;
     public int feedXP = 10;
     public int bathXP = 15;
     public int toyXP = 15;
+    public int sleepXP = 15;
     public int walkXP = 5;
     public float feedCooldown = 2.8f;
 
@@ -80,6 +88,7 @@ public class ARPetManager : MonoBehaviour
     private DogBehaviour dog;
     private GameObject toy;
     private GameObject bowl;
+    private GameObject bed;
 
     private bool dogSpawned = false;
     private bool spottedToy = false;
@@ -88,6 +97,7 @@ public class ARPetManager : MonoBehaviour
     private bool playing = false;
     private bool eating = false;
     private bool bathing = false;
+    private bool sleeping = false;
 
     private float toyCooldown = 0f;
     private float eatCooldown = 0f;
@@ -101,6 +111,7 @@ public class ARPetManager : MonoBehaviour
     private DogMood lastNeed = DogMood.Hungry;
 
     private Coroutine bowlTimer;
+    private Coroutine sleepTimer;
     private Coroutine moodTimer;
 
     private List<RectTransform> bubbleRects = new List<RectTransform>();
@@ -227,7 +238,7 @@ public class ARPetManager : MonoBehaviour
             return;
         }
 
-        if (currentMood != DogMood.Hungry)
+        if (currentMood != DogMood.Hungry || sleeping)
         {
             ShowMoodHint(DogMood.Hungry);
             return;
@@ -236,6 +247,7 @@ public class ARPetManager : MonoBehaviour
         eatCooldown = feedCooldown;
         eating = true;
         StopBath();
+        StopSleep();
 
         if (dog.animator != null)
         {
@@ -295,7 +307,7 @@ public class ARPetManager : MonoBehaviour
             return;
         }
 
-        if (currentMood != DogMood.Bored)
+        if (currentMood != DogMood.Bored || sleeping)
         {
             ShowMoodHint(DogMood.Bored);
             return;
@@ -304,6 +316,7 @@ public class ARPetManager : MonoBehaviour
         toyCooldown = 4.0f;
         StopBath();
         HideBowl();
+        StopSleep();
 
         if (dog.animator != null)
         {
@@ -348,13 +361,14 @@ public class ARPetManager : MonoBehaviour
             return;
         }
 
-        if (currentMood != DogMood.Dirty)
+        if (currentMood != DogMood.Dirty || sleeping)
         {
             ShowMoodHint(DogMood.Dirty);
             return;
         }
 
         HideBowl();
+        StopSleep();
         bathing = true;
 
         if (dog.animator != null)
@@ -381,6 +395,74 @@ public class ARPetManager : MonoBehaviour
     }
 
     /// <summary>
+    /// Puts the dog to sleep on his bed when sleepy and wakes him up after sleepDuration
+    /// </summary>
+    public void SleepDog()
+    {
+        if (dog == null || level >= maxLevel)
+        {
+            return;
+        }
+
+        if (sleeping)
+        {
+            ShowMoodHint(DogMood.Sleepy);
+            return;
+        }
+
+        if (currentMood != DogMood.Sleepy)
+        {
+            ShowMoodHint(DogMood.Sleepy);
+            return;
+        }
+
+        StopBath();
+        HideBowl();
+        sleeping = true;
+
+        if (dog.animator != null)
+        {
+            dog.animator.SetBool("isWalking", false);
+            dog.animator.SetBool("isSleeping", true);
+        }
+
+        // spawn the bed under the dog facing the same direction
+        if (dogBedPrefab != null)
+        {
+            Vector3 flatForward = Vector3.ProjectOnPlane(dog.transform.forward, Vector3.up).normalized;
+            if (flatForward.sqrMagnitude < 0.01f)
+            {
+                flatForward = Vector3.forward;
+            }
+
+            Vector3 bedPos = dog.transform.position + flatForward * bedForwardOffset + Vector3.up * bedHeightOffset;
+            Quaternion bedRot = Quaternion.Euler(0f, dog.transform.eulerAngles.y, 0f);
+
+            if (bed == null)
+            {
+                bed = Instantiate(dogBedPrefab, bedPos, bedRot);
+            }
+            else
+            {
+                bed.SetActive(true);
+                bed.transform.SetPositionAndRotation(bedPos, bedRot);
+            }
+        }
+
+        if (instructionText != null)
+        {
+            instructionText.text = dogName + " is sleeping soundly...";
+        }
+
+        if (sleepTimer != null)
+        {
+            StopCoroutine(sleepTimer);
+        }
+
+        sleepTimer = StartCoroutine(WakeUpLater(sleepDuration));
+    }
+
+    /// <summary>
     /// Shows msg in the coral pill for 3 seconds, most care actions call this
     /// </summary>
     public void ShowFeedback(string msg)
@@ -403,9 +485,10 @@ public class ARPetManager : MonoBehaviour
     /// </summary>
     public void SubmitPledgeAndRestart()
     {
-        // stop running timers like bowl hide, mood switch or hops before clearing the scene
+        // stop running timers like bowl hide, sleep, mood switch or hops before clearing the scene
         StopAllCoroutines();
         bowlTimer = null;
+        sleepTimer = null;
         moodTimer = null;
         playing = false;
 
@@ -423,6 +506,7 @@ public class ARPetManager : MonoBehaviour
 
         HideToy();
         HideBowl();
+        StopSleep();
         ResetGame();
 
         if (FirebaseManager.Instance != null)
@@ -506,7 +590,7 @@ public class ARPetManager : MonoBehaviour
         {
             spottedToy = true;
 
-            if (currentMood != DogMood.Bored)
+            if (currentMood != DogMood.Bored || sleeping)
             {
                 ShowMoodHint(DogMood.Bored);
                 return;
@@ -514,6 +598,7 @@ public class ARPetManager : MonoBehaviour
 
             StopBath();
             HideBowl();
+            StopSleep();
 
             Vector3 flatTarget = new Vector3(toy.transform.position.x, dog.transform.position.y, toy.transform.position.z);
             dog.transform.LookAt(flatTarget);
@@ -624,7 +709,7 @@ public class ARPetManager : MonoBehaviour
             return;
         }
 
-        if (currentMood != DogMood.Bored)
+        if (currentMood != DogMood.Bored || sleeping)
         {
             ShowMoodHint(DogMood.Bored);
             return;
@@ -632,6 +717,7 @@ public class ARPetManager : MonoBehaviour
 
         StopBath();
         HideBowl();
+        StopSleep();
 
         Transform cam = Camera.main.transform;
         Vector3 flatForward = Vector3.ProjectOnPlane(cam.forward, Vector3.up).normalized;
@@ -691,7 +777,7 @@ public class ARPetManager : MonoBehaviour
     private void UpdateMovement()
     {
         // Chases the active toy ball when bored, otherwise follows the camera when the player moves away
-        // pauses chasing while bathing, eating or hopping
+        // pauses chasing while bathing, eating, sleeping or hopping
         bool shouldChaseToy = currentMood == DogMood.Bored
             && (toyVisible || editorToy)
             && toy != null
@@ -699,6 +785,7 @@ public class ARPetManager : MonoBehaviour
             && toyCooldown <= 0f
             && !bathing
             && !eating
+            && !sleeping
             && !playing;
 
         if (shouldChaseToy)
@@ -729,7 +816,7 @@ public class ARPetManager : MonoBehaviour
             return;
         }
 
-        if (bathing || eating || playing)
+        if (bathing || eating || sleeping || playing)
         {
             // stay planted while another action is active
             if (dog.animator != null)
@@ -1039,6 +1126,9 @@ public class ARPetManager : MonoBehaviour
             case DogMood.Bored:
                 instructionText.text = dogName + " is bored! Show the Toy Card to play.";
                 break;
+            case DogMood.Sleepy:
+                instructionText.text = dogName + " is sleepy! Tap Sleep to tuck him in.";
+                break;
             default:
                 instructionText.text = dogName + " is happy! Wait a moment for his next need.";
                 break;
@@ -1053,6 +1143,12 @@ public class ARPetManager : MonoBehaviour
     {
         if (instructionText == null)
         {
+            return;
+        }
+
+        if (sleeping)
+        {
+            instructionText.text = dogName + " is taking a nap - let him rest!";
             return;
         }
 
@@ -1071,8 +1167,11 @@ public class ARPetManager : MonoBehaviour
             case DogMood.Dirty:
                 needHint = "he needs a bath! Tap Bathe.";
                 break;
-            default:
+            case DogMood.Bored:
                 needHint = "he's bored! Show the Toy Card.";
+                break;
+            default:
+                needHint = "he's sleepy! Tap Sleep.";
                 break;
         }
 
@@ -1084,8 +1183,11 @@ public class ARPetManager : MonoBehaviour
             case DogMood.Dirty:
                 instructionText.text = dogName + " isn't dirty right now - " + needHint;
                 break;
-            default:
+            case DogMood.Bored:
                 instructionText.text = dogName + " doesn't want to play right now - " + needHint;
+                break;
+            default:
+                instructionText.text = dogName + " isn't sleepy right now - " + needHint;
                 break;
         }
     }
@@ -1147,6 +1249,7 @@ public class ARPetManager : MonoBehaviour
                 xp = xpPerLevel;
                 StopBath();
                 HideBowl();
+                StopSleep();
 
                 if (moodTimer != null)
                 {
@@ -1236,6 +1339,28 @@ public class ARPetManager : MonoBehaviour
         }
     }
 
+    private void StopSleep()
+    {
+        // Ends sleeping, clears the sleep coroutine, stops the animation and hides the bed
+        sleeping = false;
+
+        if (sleepTimer != null)
+        {
+            StopCoroutine(sleepTimer);
+            sleepTimer = null;
+        }
+
+        if (dog != null && dog.animator != null)
+        {
+            dog.animator.SetBool("isSleeping", false);
+        }
+
+        if (bed != null)
+        {
+            bed.SetActive(false);
+        }
+    }
+
     private void HideToy()
     {
         toyVisible = false;
@@ -1314,6 +1439,7 @@ public class ARPetManager : MonoBehaviour
 
         StopBath();
         HideBowl();
+        StopSleep();
 
         if (careButtonsGroup != null)
         {
@@ -1343,6 +1469,28 @@ public class ARPetManager : MonoBehaviour
         UpdateHUD();
     }
 
+    private IEnumerator WakeUpLater(float delay)
+    {
+        // Lets the dog nap on the bed for delay seconds, then wakes him up and awards nap XP
+        yield return new WaitForSeconds(delay);
+        sleepTimer = null;
+        StopSleep();
+
+        if (!dogSpawned || dog == null || level >= maxLevel)
+        {
+            yield break;
+        }
+
+        if (dog.heartParticles != null)
+        {
+            dog.heartParticles.Play();
+        }
+
+        PlaySound(dog.barkSound);
+        AddXP(sleepXP, "Good nap!");
+        SatisfyMood();
+    }
+
     private IEnumerator NextMoodLater(float delay)
     {
         // Waits during Happy, then rolls a new need that differs from lastNeed
@@ -1357,7 +1505,7 @@ public class ARPetManager : MonoBehaviour
         DogMood nextMood = lastNeed;
         while (nextMood == lastNeed)
         {
-            int roll = Random.Range(0, 3);
+            int roll = Random.Range(0, 4);
             switch (roll)
             {
                 case 0:
@@ -1366,8 +1514,11 @@ public class ARPetManager : MonoBehaviour
                 case 1:
                     nextMood = DogMood.Dirty;
                     break;
-                default:
+                case 2:
                     nextMood = DogMood.Bored;
+                    break;
+                default:
+                    nextMood = DogMood.Sleepy;
                     break;
             }
         }

@@ -2132,7 +2132,6 @@ RectTransform:
   m_Children:
   - {fileID: 848912379}
   - {fileID: 241490946}
-  - {fileID: 772824448}
   m_Father: {fileID: 1255346556}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
@@ -2260,7 +2259,19 @@ MonoBehaviour:
   m_TargetGraphic: {fileID: 503693541}
   m_OnClick:
     m_PersistentCalls:
-      m_Calls: []
+      m_Calls:
+      - m_Target: {fileID: 1707220047}
+        m_TargetAssemblyTypeName: ARPetManager, Assembly-CSharp
+        m_MethodName: SleepDog
+        m_Mode: 1
+        m_Arguments:
+          m_ObjectArgument: {fileID: 0}
+          m_ObjectArgumentAssemblyTypeName: UnityEngine.Object, UnityEngine
+          m_IntArgument: 0
+          m_FloatArgument: 0
+          m_StringArgument: 
+          m_BoolArgument: 0
+        m_CallState: 2
 --- !u!114 &503693541
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3054,14 +3065,14 @@ RectTransform:
   m_GameObject: {fileID: 772824447}
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1.1526023, y: 1.7143129, z: 0.01211531}
+  m_LocalScale: {x: 0.13739447, y: 1.3652011, z: 0.01211531}
   m_ConstrainProportionsScale: 0
   m_Children: []
-  m_Father: {fileID: 489362187}
+  m_Father: {fileID: 1324335003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 173, y: 2048}
+  m_AnchoredPosition: {x: 21.548172, y: 5.9344482}
   m_SizeDelta: {x: 200, y: 50}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &772824449
@@ -4525,6 +4536,7 @@ RectTransform:
   m_Children:
   - {fileID: 1498033924}
   - {fileID: 1231630936}
+  - {fileID: 772824448}
   m_Father: {fileID: 1255346556}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 1}
@@ -6074,14 +6086,19 @@ MonoBehaviour:
   dogPrefab: {fileID: 4045949647124763807, guid: aa529631120c3be4cb944583238d0010, type: 3}
   toyPrefab: {fileID: 3276557329520506404, guid: 86df45afb383fb04386b91f0967a0791, type: 3}
   foodBowlPrefab: {fileID: 372021789907475890, guid: 0d04ed4fd006fc8419fdc8435de90102, type: 3}
+  dogBedPrefab: {fileID: 4174619236782669922, guid: 03d445671e7119e4dbd748e241e816a6, type: 3}
   bowlForwardOffset: 0.45
   bowlHeightOffset: 0
   bowlShowDuration: 2.8
+  bedForwardOffset: 0
+  bedHeightOffset: 0
+  sleepDuration: 3.5
   maxLevel: 5
   xpPerLevel: 30
   feedXP: 10
   bathXP: 15
   toyXP: 15
+  sleepXP: 15
   walkXP: 5
   feedCooldown: 2.5
   toyChaseSpeed: 1

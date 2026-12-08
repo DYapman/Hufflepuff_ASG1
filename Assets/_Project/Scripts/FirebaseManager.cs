@@ -113,7 +113,7 @@ public class FirebaseManager : MonoBehaviour
         if (!ready)
         {
             // Firebase never finished connecting
-            EnterOffline("Database unreachable - continuing in Offline Mode.");
+            EnterOffline("Database unreachable. Continuing in Offline Mode.");
             return;
         }
 
