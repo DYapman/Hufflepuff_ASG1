@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@string/firebase_database_url,@string/gcm_defaultSenderId,@string/google_storage_bucket,@string/project_id,@string/google_api_key,@string/google_crash_reporting_api_key,@string/google_app_id">
+  <string name="firebase_database_url" translatable="false">https://hufflepuff-42779-default-rtdb.asia-southeast1.firebasedatabase.app</string>
+  <string name="gcm_defaultSenderId" translatable="false">242305165022</string>
+  <string name="google_storage_bucket" translatable="false">hufflepuff-42779.firebasestorage.app</string>
+  <string name="project_id" translatable="false">hufflepuff-42779</string>
+  <string name="google_api_key" translatable="false">AIzaSyBdAhIexkSoyj0kMnt5ElfcyEFQ84boX_I</string>
+  <string name="google_crash_reporting_api_key" translatable="false">AIzaSyBdAhIexkSoyj0kMnt5ElfcyEFQ84boX_I</string>
+  <string name="google_app_id" translatable="false">1:242305165022:android:dd64c8dcc0171dd3e2044f</string>
+</resources>
