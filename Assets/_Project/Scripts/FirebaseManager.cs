@@ -244,13 +244,13 @@ public class FirebaseManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Called by ARPetManager when the dog spawns to bump the adopter count
+    /// Called by ARPetManager when the dog spawns to bump the adopter count, skips guests
     /// </summary>
     public void AddGlobalSelection()
     {
-        if (!HasSignedInUser())
+        if (!HasSignedInUser() || auth.CurrentUser.IsAnonymous)
         {
-            // no signed-in user yet or running offline
+            // offline, not signed in or anonymous guest
             return;
         }
 
@@ -325,7 +325,7 @@ public class FirebaseManager : MonoBehaviour
 
     private void LoadUserProgress()
     {
-        // Fetches users/<uid> once, parses saved level and XP, then switches to HUDPanel
+        // Refreshes the auth token before reading users/<uid> so Android RTDB has the signed-in user
         if (!HasSignedInUser())
         {
             EnterOnline(1, 0, false);
@@ -335,6 +335,15 @@ public class FirebaseManager : MonoBehaviour
         string uid = auth.CurrentUser.UserId;
         SetStatus("Loading your saved progress...", false);
 
+        auth.CurrentUser.TokenAsync(false).ContinueWithOnMainThread(task =>
+        {
+            FetchUserSave(uid);
+        });
+    }
+
+    private void FetchUserSave(string uid)
+    {
+        // Fetches users/<uid> once, parses saved level and XP, then switches to HUDPanel
         db.Child("users").Child(uid).GetValueAsync().ContinueWithOnMainThread(task =>
         {
             int savedLevel = 1;
@@ -344,8 +353,17 @@ public class FirebaseManager : MonoBehaviour
             if (task.IsFaulted || task.IsCanceled)
             {
                 Debug.LogWarning("Could not load user save: " + task.Exception);
+                EnterOnline(1, 0, false);
+
+                if (ARPetManager.Instance != null)
+                {
+                    ARPetManager.Instance.ShowFeedback("Could not load save - check DB rules");
+                }
+
+                return;
             }
-            else if (task.Result != null && task.Result.Exists)
+
+            if (task.Result != null && task.Result.Exists)
             {
                 if (task.Result.Child("dogLevel").Value != null)
                 {
